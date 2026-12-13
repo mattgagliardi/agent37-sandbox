@@ -13,6 +13,21 @@
 .env.*
 claude-token
 .claude/settings.local.json
+*.pem
+*.key
+*.p12
+id_rsa*
+id_ed25519*
+id_ecdsa*
+.agent37/
+.config/agent37/
+
+# Local state and copies of repositories
+.local/
+.orca/
+orca-*-*-*-*-*
+*.bundle
+node_modules/
 
 # Logs and temporary files
 *.log

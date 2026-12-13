@@ -95,7 +95,7 @@ Checked on 2026-12-13 against [orca.dev/plugins/add](https://orca.dev/plugins/ad
 - A release sets `version` in the manifest and tags that commit. A published tag is never moved.
 
 ### Secrets are kept out by scanning
-`gitleaks` scans the full history before the first push and in CI. GitHub secret scanning and push protection are turned on. Tests use obviously fake keys and ids. `.gitignore` is a backstop, not the control.
+`gitleaks` scans the full history before the first push and in CI, using `.gitleaks.toml`, which adds rules for Agent37 keys (`sk_live_`) and Claude Code setup tokens to its defaults. GitHub secret scanning and push protection are turned on. Tests use obviously fake keys and ids. `.gitignore` is a backstop, not the control.
 
 ### CI uses only what is free
 GitHub charges Actions usage to the repository owner, not to whoever triggered the run ([billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)), so billing the triggering user is not possible. Standard GitHub-hosted runners are free for public repositories, so no one is charged if the workflows use nothing else:

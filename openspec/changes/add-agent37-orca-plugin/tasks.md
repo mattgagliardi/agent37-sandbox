@@ -10,8 +10,8 @@
 ## 2. Public repository groundwork
 
 - [x] 2.1 Set the repository's commit address to the GitHub `noreply` address and rewrite the unpushed history to it; verify no commit on any branch has another author or committer address
-- [ ] 2.2 Add `LICENSE` (MIT, Matt Gagliardi) and extend `.gitignore` to cover key files and local state; verify `git check-ignore` matches sample names
-- [ ] 2.3 Scan the full history with `gitleaks` (install it if missing) and search it for personal email addresses and real sandbox ids; verify nothing is found
+- [x] 2.2 Add `LICENSE` (MIT, Matt Gagliardi) and extend `.gitignore` to cover key files and local state; verify `git check-ignore` matches sample names
+- [x] 2.3 Scan the full history with `gitleaks` (install it if missing) and search it for personal email addresses and real sandbox ids; verify nothing is found
 
 ## 3. Plugin and create/destroy
 
