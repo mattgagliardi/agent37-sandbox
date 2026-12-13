@@ -1,0 +1,19 @@
+# macOS
+.DS_Store
+._*
+
+# Editors
+*.swp
+*~
+.idea/
+.vscode/
+
+# Secrets and local settings
+.env
+.env.*
+claude-token
+.claude/settings.local.json
+
+# Logs and temporary files
+*.log
+tmp/

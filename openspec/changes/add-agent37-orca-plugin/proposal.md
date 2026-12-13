@@ -1,0 +1,34 @@
+# Proposal
+
+## Why
+
+Orca can run each workspace in its own disposable environment, but it has no way to use an Agent37 Cloud sandbox for that. A plugin makes "Run on: Agent37" a picker choice, with the sandbox created, slept, woken and deleted along with the workspace.
+
+## What Changes
+
+- Add an Orca plugin (this repository's root) that contributes one environment recipe, `agent37-claude-code`, with `create`, `suspend`, `resume` and `destroy` steps.
+- The recipe connects over SSH through Agent37's tunnel. It runs no Orca server inside the sandbox and opens no public port.
+- The sandbox template defaults to `agent37-claude-code` and can be overridden per repository or per machine without editing the plugin, including with a custom snapshot.
+- New sandboxes receive a copy of the local repository, so private repositories need no Git credentials in the sandbox.
+- Sleeping or deleting a workspace first fetches the sandbox's commits, and a snapshot of its uncommitted changes, into the local repository. The user pushes from their own computer. Existing local work is never overwritten.
+- Sandboxes are created with Agent37 auto-sleep on (1 hour by default), so a sandbox Orca is no longer connected to stops billing for compute. Connecting from Orca wakes a sleeping sandbox.
+- Claude Code is signed in with a long-lived token the user creates once with `claude setup-token`, passed to each new sandbox as `CLAUDE_CODE_OAUTH_TOKEN`.
+- The lifecycle steps are inline shell scripts in the recipe file, following Orca's published Multipass recipe plugin. The plugin ships no helper program or npm package.
+- Add a README covering setup, configuration, signing in to Claude Code, and cost and cleanup.
+
+## Capabilities
+
+### New Capabilities
+
+- `agent37-workspace-environment`: Provisioning, connecting to, suspending, resuming and destroying an Agent37 sandbox as an Orca per-workspace environment, including user configuration and failure behavior.
+
+### Modified Capabilities
+
+None. The project has no existing specs.
+
+## Impact
+
+- New files: `orca-plugin.json`, `recipes/`, `tests/`, `README.md`. The repository has no code today.
+- User prerequisites: Orca 1.4.246 or later on macOS or Linux with **Settings → Experimental → Cloud VM** turned on; the official `agent37` CLI (needs Node 20+) with `agent37 ssh setup` run once; `curl`, `git`, `ssh`; a funded Agent37 workspace; for a signed-in Claude Code, a token from `claude setup-token`.
+- External API: Agent37 Sandbox API (`https://api.agent37.com/v1/instances`). Running the recipe costs money.
+- Out of scope: Windows hosts, Orca-server connection mode, provisioned-root checkout, Git credentials inside the sandbox (pushing from it), building custom images, and listing in the official Orca plugin catalog.
