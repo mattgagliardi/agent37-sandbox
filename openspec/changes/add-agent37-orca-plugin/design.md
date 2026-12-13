@@ -60,7 +60,9 @@ With a token, `create` also skips Claude Code's first-run prompts by merging `ha
 A `trap` deletes the sandbox on any failure or signal before the result is printed. `destroy` treats `404` as success and removes the state file, but Orca may not reach `destroy` when the sandbox was deleted outside it (see Spike observations). Without an id it exits non-zero naming `$ORCA_VM_INSTANCE_ID`.
 
 ### Repository transfer by `git bundle` over SSH
-Bundle all local refs to a temp file and stream it through `ssh ... 'cat > repo.bundle'` (the exec API body is capped at 1 MB). Clone to `$HOME/<repo-name>` for the SSH user, fetch `refs/remotes/origin/*` from the bundle, check out the current branch, then set `origin` to the local URL with userinfo stripped. `projectRoot` is taken from the remote `$HOME`, not assumed. Uncommitted changes are not transferred.
+Bundle all local refs to a temp file and stream it through `ssh ... 'cat > repo.bundle'` (the exec API body is capped at 1 MB). Clone to `$HOME/<repo-name>` for the SSH user, fetch `refs/remotes/origin/*` from the bundle, check out the current branch, then set `origin` to the local URL with credentials removed: all userinfo from `http` and `https` URLs, and only a password from other schemes, so that `ssh://git@host/…` keeps its user. `projectRoot` is taken from the remote `$HOME`, not assumed. Uncommitted changes are not transferred.
+
+A custom snapshot can already hold a folder at `$HOME/<repo-name>`, such as an earlier checkout. `create` renames it to `<repo-name>.from-template-<timestamp>` and makes a fresh checkout, deleting nothing.
 
 The repository must have an `origin` remote: Orca matches the local and sandbox copies by remote identity and cannot register one without it. `create` checks this with the other prerequisites, before any API call.
 

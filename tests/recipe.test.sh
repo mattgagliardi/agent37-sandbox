@@ -13,9 +13,67 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' INT TERM
 mkdir "$work/bin" "$work/home" "$work/repo" "$work/tmp" || exit 1
 
-for tool in curl ssh agent37; do
-  printf '#!/bin/sh\necho "%s $*" >>"$STUB_LOG"\n' "$tool" >"$work/bin/$tool"
-  chmod +x "$work/bin/$tool"
+# Stubs. curl answers from STUB_* variables, ssh runs the remote command here
+# with a second temporary HOME standing in for the sandbox, and agent37 is a Node
+# script like the real one.
+cat >"$work/bin/curl" <<'STUB'
+#!/bin/sh
+method=GET output= body=
+printf 'curl %s\n' "$*" >>"$STUB_LOG"
+while [ $# -gt 0 ]; do
+  case $1 in
+    -X) method=$2; shift ;;
+    -o) output=$2; shift ;;
+    -d) body=$2; shift ;;
+    -H) [ "$2" != @- ] || cat >>"$STUB_DIR/headers"; shift ;;
+  esac
+  shift
+done
+[ -n "$output" ] || exit 0
+echo "$method" >>"$STUB_DIR/methods"
+case $method in
+  POST)
+    printf '%s\n' "$body" >>"$STUB_DIR/bodies"
+    if [ "$(grep -c POST "$STUB_DIR/methods")" -le "${STUB_LOST:-0}" ]; then exit 28; fi
+    printf '%s' "${STUB_POST_BODY:-{\"id\":\"ab12cd34ef\",\"status\":\"running\"\}}" >"$output"
+    printf '%s' "${STUB_POST_CODE:-201}" ;;
+  GET)
+    printf '{"id":"ab12cd34ef","status":"running"}' >"$output"
+    printf 200 ;;
+  DELETE)
+    printf '{"id":"ab12cd34ef","deleted":true}' >"$output"
+    printf 200 ;;
+esac
+STUB
+cat >"$work/bin/ssh" <<'STUB'
+#!/bin/sh
+printf 'ssh %s\n' "$*" >>"$STUB_LOG"
+while [ $# -gt 0 ]; do
+  case $1 in
+    -o | -i) shift 2 ;;
+    *) break ;;
+  esac
+done
+shift
+[ -z "${STUB_SSH_DOWN:-}" ] || exit 255
+if [ -n "${STUB_SSH_FAIL:-}" ]; then
+  case "$*" in "$STUB_SSH_FAIL"*) echo "stub ssh failure" >&2; exit 1 ;; esac
+fi
+cd "$STUB_SANDBOX" || exit 1
+HOME=$STUB_SANDBOX PATH=${STUB_REMOTE_PATH:-$PATH} exec /bin/sh -c "$*"
+STUB
+cat >"$work/bin/agent37" <<'STUB'
+#!/usr/bin/env node
+require("fs").appendFileSync(process.env.STUB_LOG, "agent37 " + process.argv.slice(2).join(" ") + "\n")
+STUB
+printf '#!/bin/sh\n' >"$work/bin/sleep"
+chmod +x "$work/bin/curl" "$work/bin/ssh" "$work/bin/agent37" "$work/bin/sleep"
+real_node=$(command -v node) || { echo "node is required to run these tests" >&2; exit 1; }
+ln -s "$real_node" "$work/bin/node"
+# A sandbox PATH with no node in it.
+mkdir "$work/nonode"
+for tool in sh git cat mv rm date sed; do
+  ln -s "$(command -v "$tool")" "$work/nonode/$tool"
 done
 
 failures=0
@@ -24,34 +82,47 @@ fail() {
   failures=$((failures + 1))
 }
 
+instance_id=orca-00000000-0000-0000-0000-000000000000
+
 # Runs a command the way Orca does, with a clean environment so that no real
 # credential or setting from the caller is visible.
 run() {
   : >"$work/calls"
+  command_to_run=$1
+  shift
   (cd "$work/repo" && env -i \
     HOME="$work/home" \
     PATH="$work/bin:/usr/bin:/bin" \
     TMPDIR="$work/tmp" \
     STUB_LOG="$work/calls" \
     AGENT37_API_KEY=fake-key-for-tests \
-    ORCA_VM_INSTANCE_ID=orca-00000000-0000-0000-0000-000000000000 \
-    /bin/sh -c "$1" </dev/null >"$work/out" 2>"$work/err")
+    ORCA_VM_INSTANCE_ID="$instance_id" \
+    STUB_DIR="$work/stub" \
+    STUB_SANDBOX="$work/sandbox" \
+    "$@" \
+    /bin/sh -c "$command_to_run" </dev/null >"$work/out" 2>"$work/err")
 }
 
 # The other tests mean nothing unless the stubs are what a step finds.
-run 'curl a; ssh b; agent37 c'
-if [ "$(cat "$work/calls")" != "$(printf 'curl a\nssh b\nagent37 c')" ]; then
+mkdir "$work/stub" "$work/sandbox"
+run 'curl a; ssh b true; agent37 c'
+if [ "$(cat "$work/calls")" != "$(printf 'curl a\nssh b true\nagent37 c')" ]; then
   echo "FAIL: stubs are not being used; no step was run" >&2
   exit 1
 fi
 
-for step in create suspend resume destroy; do
-  if ! command=$(node -e '
+# The command for step $1, or a failure.
+step_command() {
+  node -e '
     const [file, step] = process.argv.slice(1)
     const value = JSON.parse(require("fs").readFileSync(file, "utf8"))[step]
     if (typeof value !== "string" || !value.trim()) process.exit(1)
     process.stdout.write(value)
-  ' "$recipe" "$step"); then
+  ' "$recipe" "$1"
+}
+
+for step in create suspend resume destroy; do
+  if ! command=$(step_command "$step"); then
     fail "$step: no command in $recipe"
     continue
   fi
@@ -65,14 +136,263 @@ for step in create suspend resume destroy; do
       syntax_ok=false
     fi
   done
-  [ "$syntax_ok" = true ] || continue
 
   # Placeholder behavior. Replace each step's checks as it is implemented.
+  [ "$step" != create ] && [ "$syntax_ok" = true ] || continue
   run "$command" && fail "$step: exited 0, expected a failure"
   grep -q "$step is not implemented yet" "$work/err" ||
     fail "$step: unexpected message: $(cat "$work/err")"
   [ ! -s "$work/calls" ] || fail "$step: called $(cat "$work/calls")"
 done
+
+# create
+
+create_command=$(step_command create) || create_command='exit 1'
+# Obviously fake, and unlike a real key so the secret scan ignores them.
+api_key=fake-key-for-tests
+claude_token=fake-claude-token
+state=$work/home/.local/state/orca/agent37/$instance_id
+repo=$work/repo
+sandbox=$work/sandbox
+checkout=$sandbox/repo
+
+# A fresh user, repository and sandbox.
+reset() {
+  rm -rf "$work/home" "$work/repo" "$work/sandbox" "$work/stub" "$work/tmp"
+  mkdir -p "$work/home/.ssh" "$repo" "$sandbox" "$work/stub" "$work/tmp"
+  : >"$work/home/.ssh/id_ed25519"
+  (
+    export HOME="$work/home" GIT_CONFIG_NOSYSTEM=1
+    cd "$repo" &&
+      git init -q . && git symbolic-ref HEAD refs/heads/main &&
+      git config user.name 'Test Person' && git config user.email 'test@example.invalid' &&
+      echo one >file && git add file && git commit -q -m one &&
+      git branch other && git tag v1 &&
+      git remote add origin 'https://someone:fake-password@example.invalid/org/repo.git' &&
+      git update-ref refs/remotes/origin/main HEAD &&
+      git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  ) || { echo "FAIL: could not make the test repository" >&2; exit 1; }
+}
+
+# $1 labels the case; the rest are extra environment variables.
+create() {
+  label=$1
+  shift
+  if ! run "$create_command" "$@"; then
+    fail "$label: create failed: $(cat "$work/err")"
+    return 1
+  fi
+}
+
+# $1 labels the case, $2 is the expected message; the rest are environment.
+refused() {
+  label=$1 message=$2
+  shift 2
+  run "$create_command" "$@" && fail "$label: create succeeded"
+  grep -q -- "$message" "$work/err" || fail "$label: unexpected message: $(cat "$work/err")"
+  [ ! -s "$work/out" ] || fail "$label: wrote to stdout"
+}
+
+no_api_call() {
+  [ ! -s "$work/stub/methods" ] || fail "$1: called the API"
+}
+
+expect() { # label, actual, expected
+  [ "$2" = "$3" ] || fail "$1: got '$2', expected '$3'"
+}
+
+# No secret in output, state, process arguments or the request body.
+no_secrets() {
+  for secret in "$api_key" "$claude_token"; do
+    for file in "$work/out" "$work/err" "$work/calls" "$work/stub/bodies" "$state"; do
+      [ -f "$file" ] || continue
+      ! grep -q -- "$secret" "$file" || fail "$1: a secret is in ${file##*/}"
+    done
+  done
+}
+
+# Prerequisites: each stops before any API call.
+reset
+mv "$work/bin/agent37" "$work/agent37.off"
+refused 'no agent37' 'agent37 CLI'
+no_api_call 'no agent37'
+mv "$work/agent37.off" "$work/bin/agent37"
+
+reset
+refused 'no API key' 'no Agent37 API key' AGENT37_API_KEY=
+no_api_call 'no API key'
+
+reset
+rm "$work/home/.ssh/id_ed25519"
+refused 'no SSH key' 'no SSH key'
+no_api_call 'no SSH key'
+
+reset
+git -C "$repo" remote remove origin
+refused 'no origin' 'no origin remote'
+no_api_call 'no origin'
+
+reset
+refused 'bad number' 'cpu must be a number' AGENT37_CPU=lots
+no_api_call 'bad number'
+
+# A successful create with defaults and a token from the environment.
+reset
+mkdir -p "$sandbox/.claude"
+echo '{"env":{"KEEP":"1"},"hooks":{"x":1}}' >"$sandbox/.claude/settings.json"
+echo '{"keep":true,"projects":{"/elsewhere":{"a":1}}}' >"$sandbox/.claude.json"
+if create defaults CLAUDE_CODE_OAUTH_TOKEN="$claude_token"; then
+  no_secrets defaults
+  expect 'request body' "$(cat "$work/stub/bodies")" \
+    "{\"template\":\"agent37-claude-code\",\"name\":\"$instance_id\",\"auto_sleep\":true,\"idle_timeout_seconds\":3600}"
+  grep -q "Idempotency-Key: $instance_id" "$work/calls" || fail 'no idempotency key'
+  expect 'API key header' "$(cat "$work/stub/headers")" "Authorization: Bearer $api_key"
+
+  node -e '
+    const fs = require("fs")
+    const [out, home, sandbox] = process.argv.slice(1)
+    const r = JSON.parse(fs.readFileSync(out, "utf8"))
+    const t = r.connection.target
+    const check = (ok, what) => { if (!ok) { console.error("FAIL: result: " + what); process.exitCode = 1 } }
+    check(r.schemaVersion === 1 && r.connection.type === "ssh", "version and type")
+    check(r.connection.projectRoot === sandbox + "/repo", "projectRoot " + r.connection.projectRoot)
+    check(t.label && t.host === "ab12cd34ef.agent37.app" && t.port === 22 && t.username === "node", "target")
+    check(t.identityFile === home + "/.ssh/id_ed25519" && t.identitiesOnly === true, "identity")
+    check(!("jumpHost" in t), "jumpHost set")
+    check(r.userData.provider === "agent37" && r.userData.instanceId === "ab12cd34ef", "userData")
+    check(r.userData.projectRoot === sandbox + "/repo", "userData projectRoot")
+
+    const settings = JSON.parse(fs.readFileSync(sandbox + "/.claude/settings.json", "utf8"))
+    check(settings.env.CLAUDE_CODE_OAUTH_TOKEN === "fake-claude-token", "token not written")
+    check(settings.env.KEEP === "1" && settings.hooks.x === 1, "settings lost keys")
+    check((fs.statSync(sandbox + "/.claude/settings.json").mode & 0o777) === 0o600, "settings mode")
+    const state = JSON.parse(fs.readFileSync(sandbox + "/.claude.json", "utf8"))
+    check(state.hasCompletedOnboarding === true && state.keep === true, "onboarding flags")
+    check(state.projects["/elsewhere"].a === 1, "other projects lost")
+    for (const folder of [sandbox + "/repo", sandbox + "/orca/workspaces/repo"]) {
+      check(state.projects[folder]?.hasTrustDialogAccepted === true, "no trust for " + folder)
+    }
+  ' "$work/out" "$work/home" "$sandbox" || fail 'result checks'
+
+  # The proxy command uses full paths, so it works with nothing on PATH.
+  proxy=$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).connection.target.proxyCommand)' "$work/out")
+  expect 'proxy command' "$proxy" "$work/bin/node $work/bin/agent37 tunnel ab12cd34ef.agent37.app"
+  : >"$work/calls"
+  env -i PATH=/nonexistent STUB_LOG="$work/calls" /bin/sh -c "$proxy" || fail 'proxy command did not run'
+  expect 'proxy call' "$(cat "$work/calls")" 'agent37 tunnel ab12cd34ef.agent37.app'
+
+  expect 'state file' "$(cat "$state")" "$(printf 'instanceId=ab12cd34ef\nprojectRoot=%s' "$checkout")"
+  expect 'branch' "$(git -C "$checkout" symbolic-ref --short HEAD)" main
+  expect 'refs' "$(git -C "$checkout" for-each-ref --format='%(refname)' | tr '\n' ' ')" \
+    'refs/heads/main refs/heads/other refs/remotes/origin/HEAD refs/remotes/origin/main refs/tags/v1 '
+  expect 'files' "$(cat "$checkout/file")" one
+  expect 'clean checkout' "$(git -C "$checkout" status --porcelain)" ''
+  expect 'upstream' "$(git -C "$checkout" rev-parse --abbrev-ref 'main@{upstream}')" origin/main
+  expect 'origin' "$(git -C "$checkout" config remote.origin.url)" 'https://example.invalid/org/repo.git'
+  expect 'identity name' "$(git -C "$checkout" config user.name)" 'Test Person'
+  expect 'identity email' "$(git -C "$checkout" config user.email)" 'test@example.invalid'
+  [ ! -e "$sandbox/.agent37-repo.bundle" ] || fail 'bundle left in the sandbox'
+  expect 'temporary files' "$(ls "$work/tmp")" ''
+  ! grep -q DELETE "$work/stub/methods" || fail 'deleted a good sandbox'
+fi
+
+# Settings from git config, then the environment over it.
+reset
+for pair in template=snap user=dev cpu=4 memory=8 disk=12 region=eu idleTimeout=600; do
+  git -C "$repo" config "agent37.${pair%%=*}" "${pair#*=}"
+done
+if create 'git config settings'; then
+  expect 'git config body' "$(cat "$work/stub/bodies")" \
+    "{\"template\":\"snap\",\"name\":\"$instance_id\",\"auto_sleep\":true,\"idle_timeout_seconds\":600,\"resources\":{\"cpu\":4,\"memory\":8,\"disk\":12},\"region\":\"eu\",\"type\":\"vm\"}"
+  grep -q 'dev@ab12cd34ef.agent37.app' "$work/calls" || fail 'git config user not used'
+  : >"$work/stub/bodies"
+  if create 'environment settings' AGENT37_TEMPLATE=envsnap AGENT37_USER=other AGENT37_CPU=2 \
+    AGENT37_MEMORY=4 AGENT37_DISK=6 AGENT37_REGION=us AGENT37_IDLE_TIMEOUT=900; then
+    expect 'environment body' "$(cat "$work/stub/bodies")" \
+      "{\"template\":\"envsnap\",\"name\":\"$instance_id\",\"auto_sleep\":true,\"idle_timeout_seconds\":900,\"resources\":{\"cpu\":2,\"memory\":4,\"disk\":6},\"region\":\"us\"}"
+    grep -q 'other@ab12cd34ef.agent37.app' "$work/calls" || fail 'environment user not used'
+    # The sandbox already had a checkout, as a snapshot can: it is kept aside.
+    ls -d "$sandbox"/repo.from-template-* >/dev/null 2>&1 || fail 'old checkout not kept'
+  fi
+fi
+
+# Claude token from the saved file, and the key from the CLI's config.
+reset
+mkdir -p "$work/home/.config/agent37"
+echo "$claude_token" >"$work/home/.config/agent37/claude-token"
+printf '{\n  "apiKey": "%s"\n}\n' "$api_key" >"$work/home/.config/agent37/config.json"
+if create 'saved credentials' AGENT37_API_KEY=; then
+  no_secrets 'saved credentials'
+  grep -q "$claude_token" "$sandbox/.claude/settings.json" || fail 'saved token not used'
+  expect 'saved key header' "$(cat "$work/stub/headers")" "Authorization: Bearer $api_key"
+fi
+
+# The environment wins over the saved token.
+reset
+mkdir -p "$work/home/.config/agent37"
+echo fake-saved-token >"$work/home/.config/agent37/claude-token"
+if create 'token precedence' CLAUDE_CODE_OAUTH_TOKEN="$claude_token"; then
+  grep -q "$claude_token" "$sandbox/.claude/settings.json" || fail 'environment token not used'
+fi
+
+reset
+if create 'no token'; then
+  grep -q 'not signed in' "$work/err" || fail 'no token: no message'
+  [ ! -e "$sandbox/.claude/settings.json" ] || fail 'no token: wrote settings'
+fi
+
+reset
+if create 'no node in template' CLAUDE_CODE_OAUTH_TOKEN="$claude_token" STUB_REMOTE_PATH="$work/nonode"; then
+  grep -q 'template has no node' "$work/err" || fail 'no node: no message'
+  [ ! -e "$sandbox/.claude/settings.json" ] || fail 'no node: wrote settings'
+fi
+
+# Detached HEAD on a commit that no branch has.
+reset
+(
+  export HOME="$work/home"
+  cd "$repo" && git checkout -q --detach && echo two >file && git commit -q -am two
+)
+if create 'detached HEAD'; then
+  expect 'detached commit' "$(git -C "$checkout" rev-parse HEAD)" "$(git -C "$repo" rev-parse HEAD)"
+fi
+
+# Failures after the sandbox exists delete it.
+reset
+refused 'setup fails' 'deleting sandbox ab12cd34ef' STUB_SSH_FAIL='sh -s' CLAUDE_CODE_OAUTH_TOKEN="$claude_token"
+grep -q DELETE "$work/stub/methods" || fail 'setup fails: not deleted'
+[ ! -e "$state" ] || fail 'setup fails: state file left'
+no_secrets 'setup fails'
+expect 'setup fails: temporary files' "$(ls "$work/tmp")" ''
+
+reset
+refused 'sign-in fails' 'deleting sandbox' STUB_SSH_FAIL='node -e' CLAUDE_CODE_OAUTH_TOKEN="$claude_token"
+grep -q DELETE "$work/stub/methods" || fail 'sign-in fails: not deleted'
+no_secrets 'sign-in fails'
+
+reset
+refused 'SSH never answers' 'could not reach' STUB_SSH_DOWN=1
+grep -q DELETE "$work/stub/methods" || fail 'SSH never answers: not deleted'
+expect 'SSH attempts are bounded' "$(grep -c '^ssh ' "$work/calls")" 31
+
+# Agent37 refusing the request shows its message and creates nothing.
+reset
+refused 'rejected setting' 'disk is not a valid shape' STUB_POST_CODE=400 \
+  STUB_POST_BODY='{"error":{"code":"invalid_request","message":"disk is not a valid shape"}}'
+expect 'rejected setting: calls' "$(cat "$work/stub/methods")" POST
+! grep -q 'may exist' "$work/err" || fail 'rejected setting: claims a sandbox may exist'
+
+# A lost response is retried with the same key and body.
+reset
+if create 'lost response' STUB_LOST=1; then
+  expect 'lost response: posts' "$(grep -c POST "$work/stub/methods")" 2
+  expect 'lost response: bodies' "$(sort -u "$work/stub/bodies" | grep -c .)" 1
+  expect 'lost response: keys' "$(grep -c "Idempotency-Key: $instance_id" "$work/calls")" 2
+fi
+
+reset
+refused 'all responses lost' "a sandbox named $instance_id may exist" STUB_LOST=9
+expect 'all responses lost: posts' "$(grep -c POST "$work/stub/methods")" 4
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
