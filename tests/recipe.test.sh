@@ -41,8 +41,13 @@ case $method in
     printf '{"id":"ab12cd34ef","status":"running"}' >"$output"
     printf 200 ;;
   DELETE)
-    printf '{"id":"ab12cd34ef","deleted":true}' >"$output"
-    printf 200 ;;
+    if [ "$(grep -c DELETE "$STUB_DIR/methods")" -le "${STUB_BUSY:-0}" ]; then
+      printf '{"error":{"code":"try_again","message":"busy"}}' >"$output"
+      printf 409
+    else
+      printf '{"id":"ab12cd34ef","deleted":true}' >"$output"
+      printf '%s' "${STUB_DELETE_CODE:-200}"
+    fi ;;
 esac
 STUB
 cat >"$work/bin/ssh" <<'STUB'
@@ -100,7 +105,7 @@ run() {
     STUB_DIR="$work/stub" \
     STUB_SANDBOX="$work/sandbox" \
     "$@" \
-    /bin/sh -c "$command_to_run" </dev/null >"$work/out" 2>"$work/err")
+    /bin/sh -c "$command_to_run" <"${stdin_file:-/dev/null}" >"$work/out" 2>"$work/err")
 }
 
 # The other tests mean nothing unless the stubs are what a step finds.
@@ -138,7 +143,8 @@ for step in create suspend resume destroy; do
   done
 
   # Placeholder behavior. Replace each step's checks as it is implemented.
-  [ "$step" != create ] && [ "$syntax_ok" = true ] || continue
+  case $step in create | destroy) continue ;; esac
+  [ "$syntax_ok" = true ] || continue
   run "$command" && fail "$step: exited 0, expected a failure"
   grep -q "$step is not implemented yet" "$work/err" ||
     fail "$step: unexpected message: $(cat "$work/err")"
@@ -393,6 +399,79 @@ fi
 reset
 refused 'all responses lost' "a sandbox named $instance_id may exist" STUB_LOST=9
 expect 'all responses lost: posts' "$(grep -c POST "$work/stub/methods")" 4
+
+# destroy
+
+destroy_command=$(step_command destroy) || destroy_command='exit 1'
+
+# A workspace with a recorded sandbox.
+recorded() {
+  reset
+  mkdir -p "${state%/*}"
+  printf 'instanceId=ab12cd34ef\nprojectRoot=/home/node/repo\n' >"$state"
+}
+deleted_urls() { grep -c 'DELETE .*https://api.agent37.com/v1/instances/ab12cd34ef$' "$work/calls"; }
+
+# $1 labels the case; the rest are environment. The sandbox must be gone after.
+destroys() {
+  label=$1
+  shift
+  run "$destroy_command" "$@" || fail "$label: failed: $(cat "$work/err")"
+  [ "$(deleted_urls)" -ge 1 ] || fail "$label: did not delete ab12cd34ef"
+  [ ! -e "$state" ] || fail "$label: state file left"
+  no_secrets "$label"
+}
+
+recorded
+destroys 'destroy'
+expect 'destroy: one request' "$(cat "$work/stub/methods")" DELETE
+expect 'destroy: key header' "$(cat "$work/stub/headers")" "Authorization: Bearer $api_key"
+expect 'destroy: temporary files' "$(ls "$work/tmp")" ''
+
+recorded
+destroys 'already deleted' STUB_DELETE_CODE=404
+grep -q 'already gone' "$work/err" || fail 'already deleted: no message'
+
+recorded
+mkdir -p "$work/home/.config/agent37"
+printf '{\n  "apiKey": "%s"\n}\n' "$api_key" >"$work/home/.config/agent37/config.json"
+destroys 'saved key' AGENT37_API_KEY=
+
+recorded
+destroys 'busy then deleted' STUB_BUSY=2
+expect 'busy: requests' "$(grep -c DELETE "$work/stub/methods")" 3
+
+# A refusal keeps the record, so a later run can try again.
+for code in 401 503; do
+  recorded
+  run "$destroy_command" STUB_DELETE_CODE=$code && fail "HTTP $code: succeeded"
+  grep -q 'could not delete sandbox ab12cd34ef' "$work/err" || fail "HTTP $code: no message"
+  [ -f "$state" ] || fail "HTTP $code: state file removed"
+  no_secrets "HTTP $code"
+  case $code in 401) tries=1 ;; *) tries=5 ;; esac
+  expect "HTTP $code: requests" "$(grep -c DELETE "$work/stub/methods")" $tries
+done
+
+# No state file: the id comes from the payload, not Orca's own instanceId.
+reset
+printf '{"instanceId":"%s","recipeResult":{"userData":{"provider":"agent37","instanceId":"ab12cd34ef"}}}' \
+  "$instance_id" >"$work/payload"
+stdin_file=$work/payload
+destroys 'payload only'
+reset
+destroys 'payload without environment id' ORCA_VM_INSTANCE_ID=
+
+# No id anywhere: nothing is deleted, and the message says what to look for.
+printf '{"instanceId":"%s"}' "$instance_id" >"$work/payload"
+reset
+run "$destroy_command" && fail 'no id: succeeded'
+grep -q "named $instance_id" "$work/err" || fail "no id: unexpected message: $(cat "$work/err")"
+no_api_call 'no id'
+stdin_file=
+reset
+run "$destroy_command" ORCA_VM_INSTANCE_ID= && fail 'no id at all: succeeded'
+grep -q 'ORCA_VM_INSTANCE_ID' "$work/err" || fail 'no id at all: unexpected message'
+no_api_call 'no id at all'
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
