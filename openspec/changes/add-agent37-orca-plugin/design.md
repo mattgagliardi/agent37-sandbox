@@ -9,7 +9,7 @@ See proposal.md - Why. Observed in Orca 1.4.308 (app bundle and `orca skills get
 - A repository recipe with the same id takes precedence over a plugin's.
 - Orca sends SSH keepalives every 15 seconds, and Agent37 counts an open SSH session with keepalives as activity.
 - Any request to a sleeping instance's URLs, including SSH through the tunnel, wakes it. The request is held while memory is restored; a rebuild takes longer and boots fresh. A stopped instance stays down.
-- Plugin recipes need Orca's **Settings → Experimental → Cloud VM** turned on (stated by several published recipe plugins; already on for this user).
+- Plugin recipes need Orca's **Settings → Experimental → Cloud VM** turned on (stated by several published recipe plugins).
 - The SSH `target` a recipe can return has no agent-forwarding field.
 - Agent37 SSH has no dialable port. It needs `agent37 tunnel <host>` as the proxy command. The `agent37` CLI (0.4.1) has no instance lifecycle commands.
 - `agent37 ssh setup` registers `~/.ssh/id_ed25519.pub`, saves the API key to `~/.config/agent37/config.json`, and adds a `Host *.agent37.app` block to `~/.ssh/config`.
@@ -83,6 +83,29 @@ Sandboxes are created with `auto_sleep: true`. Because an open Orca connection c
 
 All polls are bounded. The recipe also sets `timeoutSeconds` if plugin recipes honor it.
 
+### Public repository, MIT licensed
+The repository is public and licensed MIT: short, permissive and detected by GitHub. Apache-2.0 adds a patent grant at the cost of more obligations, which a recipe of shell scripts does not need. Commits use the author's GitHub `noreply` address; the earlier history was rewritten to it on 2026-12-13, before anything was pushed.
+
+### Listed in Orca's community directory
+Checked on 2026-12-13 against [orca.dev/plugins/add](https://orca.dev/plugins/add), Orca's [listing policy](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-listing-policy.md) and [authoring guide](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md). There is no submission: the directory indexes public, non-fork repositories that have the `orca-plugin` topic, `orca-plugin.json` (manifest version 2) at the root, a license and a `vX.Y.Z` tag. Listings are checked by machine, not reviewed.
+
+- Plugin id `agent37-sandbox`; Orca prefixes the repository owner. `publisher` is left out, as the authoring guide says for `engines.orca >=1.4.246` (the orca.dev page still says to set it).
+- The description and README say the plugin is unofficial, since the policy forbids implying that a company endorses it. Connecting to a paid service with the user's own account is allowed.
+- Everything committed is installed, within 2,000 files and 50 MiB. No executables, archives, symlinks, `node_modules/` or `.orca/`.
+- A release sets `version` in the manifest and tags that commit. A published tag is never moved.
+
+### Secrets are kept out by scanning
+`gitleaks` scans the full history before the first push and in CI. GitHub secret scanning and push protection are turned on. Tests use obviously fake keys and ids. `.gitignore` is a backstop, not the control.
+
+### CI uses only what is free
+GitHub charges Actions usage to the repository owner, not to whoever triggered the run ([billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)), so billing the triggering user is not possible. Standard GitHub-hosted runners are free for public repositories, so no one is charged if the workflows use nothing else:
+
+- One test workflow on `ubuntu-latest` and `macos-latest`, on pushes to `main` and on `pull_request`, never `pull_request_target`.
+- No larger or self-hosted runners, artifacts, caches or repository secrets. A self-hosted runner is also unsafe on a public repository.
+- `permissions: contents: read`, third-party actions pinned to commit SHAs, `timeout-minutes` on every job, and superseded runs cancelled.
+- `gitleaks` is a pinned release checked against its checksum. Dependabot updates action pins.
+- Outside contributors' runs need approval, and `main` is protected.
+
 ## Spike observations (2026-12-13, Orca 1.4.308)
 
 - With `proxyCommand` calling Node and `agent37.js` by absolute path, Orca connected, opened a linked worktree under `~/orca/workspaces/` in the sandbox, and ran `claude` signed in from the `settings.json` token.
@@ -117,8 +140,6 @@ All polls are bounded. The recipe also sets `timeoutSeconds` if plugin recipes h
 - [Ignored files are not fetched and are lost on delete] → Documented.
 - [If every create response is lost, a sandbox can exist with no recorded id] → Idempotent retry; `destroy` names it for manual removal.
 - [A passphrase-protected `id_ed25519` needs an SSH agent] → Documented; scripts use `BatchMode=yes` so they fail fast instead of hanging.
+- [A secret reaches the public history] → Revoke it first; rewriting history does not take back a copy already fetched.
+- [GitHub changes what is free for public repositories] → Workflows stay minimal; review billing if GitHub announces a change.
 - [Inline scripts are hard to review] → A test script extracts each command and runs `sh -n` and stubbed behavior tests. Test-only, nothing extra ships.
-
-## Open Questions
-
-- Which license to publish under. Affects only `LICENSE` and the manifest field.

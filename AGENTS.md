@@ -50,6 +50,23 @@ The Agent37 API key and the Claude Code token must never appear in the
 repository, command-line arguments, logs, recipe output or state files. Pass
 them on standard input. The API key never goes into a sandbox.
 
+## Public repository
+
+This repository will be public and listed in Orca's community plugin directory.
+Treat every commit as published.
+
+- Never commit secrets, personal email addresses, real sandbox ids or private
+  hostnames. Tests use obviously fake values.
+- Commit with a GitHub `noreply` address.
+- GitHub workflows use only what is free for public repositories: standard
+  hosted runners, with no larger or self-hosted runners, artifacts, caches or
+  repository secrets. Never use `pull_request_target`. Keep permissions
+  read-only and pin third-party actions to commit SHAs.
+- Creating the repository, pushing, tagging and changing GitHub settings need
+  the user's approval. Never move a published tag.
+- The plugin is MIT licensed and unofficial: do not imply that Agent37 or Orca
+  endorses it.
+
 ## Implementation rules
 
 `design.md` gives the reasons. Do not change these without the user's agreement.
