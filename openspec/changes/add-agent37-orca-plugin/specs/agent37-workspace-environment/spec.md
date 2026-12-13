@@ -18,11 +18,15 @@ The plugin SHALL contribute an Agent37 environment recipe that Orca offers for a
 - **THEN** it passes and requests no runtime capabilities
 
 ### Requirement: Prerequisites are checked before spending money
-Creation SHALL verify the required local tools, API key and SSH key before creating any Agent37 resource.
+Creation SHALL verify the required local tools, API key, SSH key and the repository's `origin` remote before creating any Agent37 resource.
 
 #### Scenario: Missing prerequisite
 - **WHEN** the `agent37` CLI, an API key or the SSH key is missing
 - **THEN** creation fails with a message naming what is missing and how to fix it, and no sandbox is created
+
+#### Scenario: Repository without origin
+- **WHEN** the local repository has no `origin` remote
+- **THEN** creation fails with a message saying to add one, and no sandbox is created
 
 ### Requirement: Creation produces a connectable workspace host
 Creating an environment SHALL create one sandbox, place the repository in it, and return SSH connection details that Orca can use.
@@ -112,7 +116,7 @@ When the user has provided a long-lived Claude Code token, the recipe SHALL give
 
 #### Scenario: Token provided
 - **WHEN** a workspace is created and a token is available
-- **THEN** Claude Code started in an Orca terminal is signed in without an interactive login
+- **THEN** Claude Code started in an Orca terminal is signed in and shows no first-run setup or folder trust prompt
 
 #### Scenario: Desktop-launched Orca
 - **WHEN** Orca does not inherit the token from a shell and the token is saved in the user's Agent37 configuration folder
@@ -179,7 +183,7 @@ Destroying an environment SHALL permanently delete its sandbox, including when c
 - **THEN** it is deleted without fetching
 
 #### Scenario: Already deleted
-- **WHEN** the sandbox no longer exists
+- **WHEN** destroy runs and the sandbox no longer exists
 - **THEN** destroy succeeds
 
 #### Scenario: Sandbox cannot be identified

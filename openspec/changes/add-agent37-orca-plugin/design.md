@@ -40,25 +40,31 @@ Only a few scalar fields are read from API responses (`id`, `status`, error mess
 Key lookup order: `AGENT37_API_KEY`, then `~/.config/agent37/config.json`. The file matters because a desktop-launched Orca may not have the shell's environment.
 
 ### SSH through `agent37 tunnel`
-The result is `target: { label, host: "<id>.agent37.app", port: 22, username, identityFile: "~/.ssh/id_ed25519" (expanded), identitiesOnly: true, proxyCommand }`. `proxyCommand` uses the absolute path from `command -v agent37` and the literal host, so it does not depend on `%h` expansion or on the SSH config block. Requiring a global install is preferred to `npx -y agent37`, which adds a resolve on every connection. Alternative: Orca-server mode, rejected (needs an Orca build in the image and an unauthenticated public port).
+The result is `target: { label, host: "<id>.agent37.app", port: 22, username, identityFile: "~/.ssh/id_ed25519" (expanded), identitiesOnly: true, proxyCommand }`. `proxyCommand` runs Node with the `agent37` script, both by absolute path (from `command -v node` and `command -v agent37`), and names the literal host, so it depends on neither `PATH`, `%h` expansion nor the SSH config block. `agent37` alone starts with `#!/usr/bin/env node` and fails where Node is not on `PATH`, as with an nvm install. The spike used the resolved `.js` path without spaces; a path with spaces, and a version-manager shim in place of the script, are untested. Requiring a global install is preferred to `npx -y agent37`, which adds a resolve on every connection. Alternative: Orca-server mode, rejected (needs an Orca build in the image and an unauthenticated public port).
+
+Orca installs its own helper on the sandbox over SSH; it listens only locally and no public port is opened. The recipe neither installs nor starts it. Spike observation (2026-12-13, Orca 1.4.308): the first connect uploaded `orcad` and a Node runtime to `~/.orca-remote` (186 MB of the 4 GB disk), and its processes listened on `127.0.0.1` only. A new sandbox has none of it, so expect the upload on each new workspace.
 
 ### Settings from environment, then `git config`
-`AGENT37_TEMPLATE` / `git config agent37.template`, and likewise `user`, `cpu`, `memory`, `disk`, `region`, `idleTimeout` (env `AGENT37_IDLE_TIMEOUT`). `git config` gives per-repo and global scope with no new file format, and its values are not carried by a clone. Alternatives: a committed config file (lets a cloned repo choose what you pay for); one recipe per template (only covers fixed choices). Defaults: template `agent37-claude-code`, user `node`, idle timeout 3600; other fields are omitted from the request so Agent37 or the snapshot decides. `resources` is sent only with the keys that are set; `type: "vm"` is added when the region is not `us`.
+`AGENT37_TEMPLATE` / `git config agent37.template`, and likewise `user`, `cpu`, `memory`, `disk`, `region`, `idleTimeout` (env `AGENT37_IDLE_TIMEOUT`). `git config` gives per-repo and global scope with no new file format, and its values are not carried by a clone. Alternatives: a committed config file (lets a cloned repo choose what you pay for); one recipe per template (only covers fixed choices). Defaults: template `agent37-claude-code`, user `node`, idle timeout 3600; other fields are omitted from the request so Agent37 or the snapshot decides. `resources` is sent only with the keys that are set; `type: "vm"` is added when the region is not `us`. The disk stays at Agent37's default (4 GB for this template) although Orca warns it is small; the `disk` setting raises it.
 
 `node` is the user the agent template runs as, and `/home/node` is the persistent disk, so a Claude Code login is picked up.
 
 ### Claude Code sign-in by setup token
-The user runs `claude setup-token` once. `create` reads `CLAUDE_CODE_OAUTH_TOKEN`, else `~/.config/agent37/claude-token`, and sends it in the create body's `env`, with the body on `curl`'s stdin so the token is not in `ps`. The file exists for the same reason as the API key file. It is not a `git config` setting, which would leave it in listings and repository config. Alternative rejected: snapshotting a signed-in sandbox, because copies of one login share a rotating refresh token and the Sprites plugin warns that they sign each other out.
+The user runs `claude setup-token` once. `create` reads `CLAUDE_CODE_OAUTH_TOKEN`, else `~/.config/agent37/claude-token`. Over SSH, with the token on standard input, it merges it into the `env` block of the sandbox user's `~/.claude/settings.json` (mode 600). It is not sent in the create body: an SSH session does not see instance `env` (spike, 2026-12-13), and leaving it out keeps it off the instance record. The host file exists for the same reason as the API key file. It is not a `git config` setting, which would leave it in listings and repository config. Alternative rejected: snapshotting a signed-in sandbox, because copies of one login share a rotating refresh token and the Sprites plugin warns that they sign each other out.
 
-Agent37 documents this variable for the Claude Code template but not whether an SSH session sees instance `env`. The spike checks that interactive `claude` started by Orca is signed in. If it is not, `create` writes the token over SSH into the `env` block of the sandbox user's `~/.claude/settings.json` instead.
+With a token, `create` also skips Claude Code's first-run prompts by merging `hasCompletedOnboarding: true` into `~/.claude.json`, and `hasTrustDialogAccepted: true` for the checkout and for `$HOME/orca/workspaces/<repo-name>`, where Orca puts worktrees. To be verified: that these skip the prompts, and that trusting that parent folder covers worktrees created under it. Both merges run with the sandbox's `node`; a template without it gets a message and no sign-in. Trusting the folder means Claude Code does not ask before using the repository's own settings.
 
 ### Identity and idempotency
 `create` sends `Idempotency-Key: $ORCA_VM_INSTANCE_ID`, `name: $ORCA_VM_INSTANCE_ID`, `auto_sleep: true`, `idle_timeout_seconds`, and writes the returned id to `${XDG_STATE_HOME:-$HOME/.local/state}/orca/agent37/$ORCA_VM_INSTANCE_ID`. A lost response is retried with the same key and body, which returns the same instance. Later steps read the state file, then `userData.instanceId` from the stdin payload. The result's `userData` carries `provider`, `instanceId` and `projectRoot`. The state file gains `projectRoot` only once the checkout exists, which tells `destroy` whether there is anything to fetch.
 
-A `trap` deletes the sandbox on any failure or signal before the result is printed. `destroy` treats `404` as success and removes the state file. Without an id it exits non-zero naming `$ORCA_VM_INSTANCE_ID`.
+A `trap` deletes the sandbox on any failure or signal before the result is printed. `destroy` treats `404` as success and removes the state file, but Orca may not reach `destroy` when the sandbox was deleted outside it (see Spike observations). Without an id it exits non-zero naming `$ORCA_VM_INSTANCE_ID`.
 
 ### Repository transfer by `git bundle` over SSH
-Bundle all local refs to a temp file and stream it through `ssh ... 'cat > repo.bundle'` (the exec API body is capped at 1 MB). Clone to `$HOME/<repo-name>` for the SSH user, fetch `refs/remotes/origin/*` from the bundle, check out the current branch, then set `origin` to the local URL with userinfo stripped. `projectRoot` is taken from the remote `$HOME`, not assumed. Uncommitted changes are not transferred. Alternative: cloning in the sandbox, which needs a Git token there.
+Bundle all local refs to a temp file and stream it through `ssh ... 'cat > repo.bundle'` (the exec API body is capped at 1 MB). Clone to `$HOME/<repo-name>` for the SSH user, fetch `refs/remotes/origin/*` from the bundle, check out the current branch, then set `origin` to the local URL with userinfo stripped. `projectRoot` is taken from the remote `$HOME`, not assumed. Uncommitted changes are not transferred.
+
+The repository must have an `origin` remote: Orca matches the local and sandbox copies by remote identity and cannot register one without it. `create` checks this with the other prerequisites, before any API call.
+
+No Git credential is sent, so Orca's environment check fails for an `origin` the sandbox cannot read, such as a private repository. The user chooses **Open anyway**; **Dismiss** runs `destroy`. This is documented, not worked around. Alternative: cloning in the sandbox, which needs a Git token there.
 
 ### Sleep and wake
 `suspend` fetches sandbox work, then calls `POST /sleep`; `502 memory_not_saved` counts as success and `409 try_again` is retried. `resume` calls `POST /start`, polls until `running`, waits for SSH, and prints the connection again.
@@ -77,6 +83,25 @@ Sandboxes are created with `auto_sleep: true`. Because an open Orca connection c
 
 All polls are bounded. The recipe also sets `timeoutSeconds` if plugin recipes honor it.
 
+## Spike observations (2026-12-13, Orca 1.4.308)
+
+- With `proxyCommand` calling Node and `agent37.js` by absolute path, Orca connected, opened a linked worktree under `~/orca/workspaces/` in the sandbox, and ran `claude` signed in from the `settings.json` token.
+- Claude Code still showed first-run setup prompts (theme and others) before its prompt. The plan does not handle this yet.
+- A repository with no `origin` failed with "Failed to register the recipe-created project root". Adding the same `origin` to both copies fixed it. Orca's code matches the two copies by remote identity. The plan does not handle this yet.
+- Orca's environment check contacts `origin` from the sandbox. With an unreachable URL it failed and offered "Open anyway" or "Dismiss" (which runs `destroy`). Private repositories are expected to hit this, since no Git credential reaches the sandbox; not yet tested with one.
+- The check warned that 3.8 GB free is low on the default 4 GB disk.
+- The first connect took about 4.5 minutes, mostly uploading Orca's helper. A later one on the same sandbox reached the environment check within 27 seconds.
+- Sleep tests with a 300-second idle timeout all passed: the sandbox stayed running for 8 minutes while Orca was connected and idle; it was asleep about 6 minutes after Orca was quit (Orca keeps an SSH master for up to 300 seconds, `ControlPersist=300`); and after **Suspend VM** it stayed asleep for 7 minutes with Orca open.
+- Reopening Orca after auto-sleep woke the sandbox and reconnected in under 10 seconds, and the Claude Code session still answered.
+- Quitting Orca leaves its local `Orca Agents` terminal host running; it held no connection to the sandbox.
+- Orca renamed the workspace and its branch (`catshark` to `greeting-hello`) after the first Claude message.
+- After **Suspend VM**, resuming from Orca ran the `resume` step and reconnected in about 5 seconds.
+- Host keys: Orca runs `/usr/bin/ssh` without host-key options, so the `Host *.agent37.app` block from `agent37 ssh setup` applies (`StrictHostKeyChecking no`, no known-hosts file). No prompt appeared and nothing was added to `known_hosts`.
+- No missing tool blocked Orca. The image has no `sftp-server`.
+- After the first-run prompts, `~/.claude.json` held `hasCompletedOnboarding: true` and `hasTrustDialogAccepted: true` per project folder. Writing these at create time is expected to skip the prompts; not tested.
+- Orca adds its own hooks to `~/.claude/settings.json`, so any write there must merge.
+- With the sandbox already deleted outside Orca, deleting its workspace in Orca failed with "Could not connect to the remote Orca runtime" and the `destroy` step did not run. `orca environment forget --environment <name> --yes` removed the dead connection.
+
 ## Risks / Trade-offs
 
 - [Orca's SSH client may not behave like system `ssh` with `proxyCommand`, or may reject or prompt on an unknown or changed host key (Agent37 regenerates keys on relocation)] → Spike this against a real sandbox before writing the scripts (task 1). If it fails, stop and revisit the connection decision.
@@ -86,7 +111,8 @@ All polls are bounded. The recipe also sets `timeoutSeconds` if plugin recipes h
 - [If Agent37 cannot save memory, the sandbox boots fresh and running processes are lost] → Files are kept; documented.
 - [Orca may reconnect on its own after the user sleeps a workspace, waking the sandbox and restarting billing; the Upstash Box plugin reports this] → The spike checks it. If it happens, stop and decide with the user, since the fix would mean refusing some connections.
 - [A wake can outlast Orca's SSH connect timeout, or meet `409 try_again` while a sleep is still being written] → Verify in the spike.
-- [The Claude Code token is readable inside the sandbox and stored with the instance] → Accepted by the user; documented, including how to revoke and replace it. Existing sandboxes keep the old token.
+- [The Claude Code token is readable inside the sandbox, including by an agent Orca starts with `--dangerously-skip-permissions`] → Accepted by the user; documented, including how to revoke and replace it. Existing sandboxes keep the old token.
+- [Each new sandbox repeats Orca's helper upload, about 4.5 minutes in the spike] → Documented. Whether a custom snapshot can avoid it is left for later.
 - [Auto-sleep does not run the recipe, so work is not fetched then] → It stays on the sandbox disk; the next suspend or destroy fetches it.
 - [Ignored files are not fetched and are lost on delete] → Documented.
 - [If every create response is lost, a sandbox can exist with no recorded id] → Idempotent retry; `destroy` names it for manual removal.
