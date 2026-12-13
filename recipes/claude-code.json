@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "agent37-claude-code",
+  "name": "Agent37 Claude Code",
+  "description": "Runs the workspace in a paid Agent37 sandbox with Claude Code. Unofficial.",
+  "create": "echo 'agent37-claude-code: create is not implemented yet' >&2\nexit 1",
+  "suspend": "echo 'agent37-claude-code: suspend is not implemented yet' >&2\nexit 1",
+  "resume": "echo 'agent37-claude-code: resume is not implemented yet' >&2\nexit 1",
+  "destroy": "echo 'agent37-claude-code: destroy is not implemented yet' >&2\nexit 1"
+}

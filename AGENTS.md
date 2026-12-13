@@ -9,8 +9,9 @@ Codex. Edit it here; do not copy it into tool-specific files.
 An Orca plugin that runs each Orca workspace in its own Agent37 Cloud sandbox,
 reached over SSH. The repository root is the plugin.
 
-It is at the planning stage: there is no code yet. Trust the repository over
-this file for what exists now.
+Implementation has started: the lifecycle steps in `recipes/claude-code.json` are
+placeholders until their tasks are done. Run `sh tests/recipe.test.sh` to test
+them offline. Trust the repository over this file for what exists now.
 
 ## The plan
 

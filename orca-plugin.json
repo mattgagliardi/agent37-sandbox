@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 2,
+  "id": "agent37-sandbox",
+  "name": "Agent37 Sandboxes (unofficial)",
+  "version": "0.1.0",
+  "execution": "declarative",
+  "description": "Unofficial plugin that runs each workspace in its own Agent37 Cloud sandbox. Sandboxes are paid and billed to your Agent37 account.",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "contributes": {
+    "vmRecipes": [
+      {
+        "path": "recipes/claude-code.json"
+      }
+    ]
+  },
+  "capabilities": []
+}
