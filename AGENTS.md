@@ -9,30 +9,26 @@ Codex. Edit it here; do not copy it into tool-specific files.
 An Orca plugin that runs each Orca workspace in its own Agent37 Cloud sandbox,
 reached over SSH. The repository root is the plugin.
 
-Implementation has started: the lifecycle steps in `recipes/claude-code.json` are
-placeholders until their tasks are done. Run `sh tests/recipe.test.sh` to test
-them offline. Trust the repository over this file for what exists now.
+The four lifecycle steps are in `recipes/claude-code.json`. Run
+`sh tests/recipe.test.sh` to test them offline. The plugin is published and has
+limited maintenance. Trust the repository over this file for what exists now.
 
 ## The plan
 
-Work is planned with [OpenSpec](https://github.com/Fission-AI/OpenSpec). The
-current change is `openspec/changes/add-agent37-orca-plugin/`:
+Work is planned with [OpenSpec](https://github.com/Fission-AI/OpenSpec).
 
-| File          | Holds                                    |
-| ------------- | ---------------------------------------- |
-| `proposal.md` | Why, scope, and what is out of scope     |
-| `design.md`   | Decisions, rejected alternatives, risks  |
-| `specs/`      | Required behavior                        |
-| `tasks.md`    | Ordered work and how to verify each step |
+| Path              | Holds                                      |
+| ----------------- | ------------------------------------------ |
+| `openspec/specs/` | Required behavior, as built                |
+| `openspec/changes/archive/2026-12-14-add-agent37-orca-plugin/` | The first release: why, design and tasks |
 
-- Read all four before changing anything.
-- `openspec instructions apply --change add-agent37-orca-plugin` prints the file
-  list and progress. This works whether or not your tool has OpenSpec skills.
+- Read the specs and the archived `design.md` before changing anything.
+- For new behavior, propose a new OpenSpec change. Do not edit the archive.
 - Do tasks in order unless the user says otherwise. Tick a task only after its
   verification has passed.
-- If reality contradicts the design, stop and tell the user. Update the OpenSpec
-  files once they agree, then continue.
-- After editing them, run `openspec validate add-agent37-orca-plugin --strict`.
+- If reality contradicts the specs or the design, stop and tell the user. Record
+  it once they agree.
+- After editing OpenSpec files, run `openspec validate --all --strict`.
 
 ## Money and safety
 
@@ -70,7 +66,8 @@ Treat every commit as published.
 
 ## Implementation rules
 
-`design.md` gives the reasons. Do not change these without the user's agreement.
+`openspec/changes/archive/2026-12-14-add-agent37-orca-plugin/design.md`
+gives the reasons. Do not change these without the user's agreement.
 
 - Lifecycle steps are inline POSIX `sh` in the recipe JSON, which is the only
   source. No generator, helper program or npm package.
@@ -85,7 +82,7 @@ Treat every commit as published.
 
 Orca and Agent37 change. Check claims about them against current official docs or
 the installed tools before relying on them, and record what you learn in
-`design.md`. `orca skills get orca-per-workspace-env` describes Orca's recipe
+the current change's `design.md`. `orca skills get orca-per-workspace-env` describes Orca's recipe
 format.
 
 The `orca` CLI ships inside the macOS app and may not be on `PATH`. If so, run

@@ -10,8 +10,9 @@ described in [SECURITY.md](SECURITY.md).
 - `recipes/claude-code.json` holds the four lifecycle steps. It is the only
   source: no generator, helper program or npm package.
 - `tests/recipe.test.sh` tests them.
-- `openspec/changes/add-agent37-orca-plugin/` holds the plan: `proposal.md`,
-  `design.md`, `specs/` and `tasks.md`.
+- `openspec/specs/` holds the required behavior.
+- `openspec/changes/archive/2026-12-14-add-agent37-orca-plugin/` holds the first release's plan: `proposal.md`, `design.md`, `specs/`
+  and `tasks.md`.
 
 ## Tests
 
@@ -36,12 +37,12 @@ With [Orca](https://orca.dev) and
 
 ```sh
 orca plugin validate .
-openspec validate add-agent37-orca-plugin --strict
+openspec validate --all --strict
 ```
 
 ## Rules for the recipe
 
-[design.md](openspec/changes/add-agent37-orca-plugin/design.md) gives the
+[design.md](openspec/changes/archive/2026-12-14-add-agent37-orca-plugin/design.md) gives the
 reasons.
 
 - Each step is inline POSIX `sh` that stands alone. It cannot call a file in
