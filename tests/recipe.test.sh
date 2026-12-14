@@ -18,7 +18,7 @@ mkdir "$work/bin" "$work/home" "$work/repo" "$work/tmp" || exit 1
 # script like the real one.
 cat >"$work/bin/curl" <<'STUB'
 #!/bin/sh
-method=GET output= body=
+method=GET output= body= url=
 printf 'curl %s\n' "$*" >>"$STUB_LOG"
 while [ $# -gt 0 ]; do
   case $1 in
@@ -26,11 +26,32 @@ while [ $# -gt 0 ]; do
     -o) output=$2; shift ;;
     -d) body=$2; shift ;;
     -H) [ "$2" != @- ] || cat >>"$STUB_DIR/headers"; shift ;;
+    https://*) url=$1 ;;
   esac
   shift
 done
 [ -n "$output" ] || exit 0
 echo "$method" >>"$STUB_DIR/methods"
+case $url in
+  */sleep)
+    if [ "$(grep -c POST "$STUB_DIR/methods")" -le "${STUB_BUSY:-0}" ]; then
+      printf '{"error":{"code":"try_again","message":"busy"}}' >"$output"
+      printf 409
+    else
+      printf '%s' "${STUB_SLEEP_BODY:-{\"id\":\"ab12cd34ef\",\"status\":\"sleeping\"\}}" >"$output"
+      printf '%s' "${STUB_SLEEP_CODE:-200}"
+    fi
+    exit 0 ;;
+  */start)
+    if [ "$(grep -c POST "$STUB_DIR/methods")" -le "${STUB_BUSY:-0}" ]; then
+      printf '{"error":{"code":"try_again","message":"busy"}}' >"$output"
+      printf 409
+    else
+      printf '%s' "${STUB_START_BODY:-{\"id\":\"ab12cd34ef\",\"status\":\"running\"\}}" >"$output"
+      printf '%s' "${STUB_START_CODE:-200}"
+    fi
+    exit 0 ;;
+esac
 case $method in
   POST)
     printf '%s\n' "$body" >>"$STUB_DIR/bodies"
@@ -38,8 +59,10 @@ case $method in
     printf '%s' "${STUB_POST_BODY:-{\"id\":\"ab12cd34ef\",\"status\":\"running\"\}}" >"$output"
     printf '%s' "${STUB_POST_CODE:-201}" ;;
   GET)
-    printf '{"id":"ab12cd34ef","status":"running"}' >"$output"
-    printf 200 ;;
+    status=running
+    [ "$(grep -c GET "$STUB_DIR/methods")" -gt "${STUB_STARTING:-0}" ] || status=starting
+    printf '{"id":"ab12cd34ef","status":"%s"}' "$status" >"$output"
+    printf '%s' "${STUB_GET_CODE:-200}" ;;
   DELETE)
     if [ "$(grep -c DELETE "$STUB_DIR/methods")" -le "${STUB_BUSY:-0}" ]; then
       printf '{"error":{"code":"try_again","message":"busy"}}' >"$output"
@@ -133,22 +156,10 @@ for step in create suspend resume destroy; do
   fi
 
   # dash, where installed, is stricter about POSIX than macOS sh.
-  syntax_ok=true
   for shell in sh dash; do
     command -v "$shell" >/dev/null 2>&1 || continue
-    if ! printf '%s\n' "$command" | "$shell" -n; then
-      fail "$step: $shell -n rejects the command"
-      syntax_ok=false
-    fi
+    printf '%s\n' "$command" | "$shell" -n || fail "$step: $shell -n rejects the command"
   done
-
-  # Placeholder behavior. Replace each step's checks as it is implemented.
-  case $step in create | destroy) continue ;; esac
-  [ "$syntax_ok" = true ] || continue
-  run "$command" && fail "$step: exited 0, expected a failure"
-  grep -q "$step is not implemented yet" "$work/err" ||
-    fail "$step: unexpected message: $(cat "$work/err")"
-  [ ! -s "$work/calls" ] || fail "$step: called $(cat "$work/calls")"
 done
 
 # create
@@ -472,6 +483,182 @@ reset
 run "$destroy_command" ORCA_VM_INSTANCE_ID= && fail 'no id at all: succeeded'
 grep -q 'ORCA_VM_INSTANCE_ID' "$work/err" || fail 'no id at all: unexpected message'
 no_api_call 'no id at all'
+
+# suspend
+
+suspend_command=$(step_command suspend) || suspend_command='exit 1'
+slept_urls() { grep -c 'POST .*https://api.agent37.com/v1/instances/ab12cd34ef/sleep$' "$work/calls"; }
+
+# $1 labels the case, $2 is the number of requests; the rest are environment.
+suspends() {
+  label=$1 requests=$2
+  shift 2
+  run "$suspend_command" "$@" || fail "$label: failed: $(cat "$work/err")"
+  expect "$label: requests" "$(slept_urls)" "$requests"
+  expect "$label: methods" "$(sort -u "$work/stub/methods")" POST
+  [ -f "$state" ] || fail "$label: state file removed"
+  [ ! -s "$work/out" ] || fail "$label: wrote to stdout"
+  expect "$label: temporary files" "$(ls "$work/tmp")" ''
+  no_secrets "$label"
+}
+
+recorded
+suspends 'suspend' 1
+expect 'suspend: key header' "$(cat "$work/stub/headers")" "Authorization: Bearer $api_key"
+
+recorded
+mkdir -p "$work/home/.config/agent37"
+printf '{\n  "apiKey": "%s"\n}\n' "$api_key" >"$work/home/.config/agent37/config.json"
+suspends 'suspend with saved key' 1 AGENT37_API_KEY=
+
+recorded
+suspends 'suspend after try_again' 3 STUB_BUSY=2
+
+recorded
+suspends 'memory not saved' 1 STUB_SLEEP_CODE=502 \
+  STUB_SLEEP_BODY='{"error":{"code":"memory_not_saved","message":"a named pipe"}}'
+grep -q 'memory was not saved' "$work/err" || fail 'memory not saved: no warning'
+
+# Already asleep without memory: 200 with the reason in the body.
+recorded
+suspends 'asleep without memory' 1 \
+  STUB_SLEEP_BODY='{"id":"ab12cd34ef","status":"sleeping","status_reason":"memory_not_saved"}'
+grep -q 'memory was not saved' "$work/err" || fail 'asleep without memory: no warning'
+
+# $1 labels the case, $2 is the expected message, $3 the number of requests.
+not_suspended() {
+  label=$1 message=$2 requests=$3
+  shift 3
+  run "$suspend_command" "$@" && fail "$label: succeeded"
+  grep -q -- "$message" "$work/err" || fail "$label: unexpected message: $(cat "$work/err")"
+  expect "$label: requests" "$(slept_urls)" "$requests"
+  no_secrets "$label"
+}
+
+recorded
+not_suspended 'always busy' 'could not put sandbox ab12cd34ef to sleep' 10 STUB_BUSY=99
+recorded
+not_suspended 'sleep fails' 'could not put sandbox ab12cd34ef to sleep' 10 STUB_SLEEP_CODE=502 \
+  STUB_SLEEP_BODY='{"error":{"code":"sleep_failed","message":"still running"}}'
+recorded
+not_suspended 'not running' 'could not put sandbox ab12cd34ef to sleep' 1 STUB_SLEEP_CODE=400
+recorded
+not_suspended 'sandbox gone' 'no longer exists' 1 STUB_SLEEP_CODE=404
+
+reset
+printf '{"instanceId":"%s","recipeResult":{"userData":{"instanceId":"ab12cd34ef"}}}' \
+  "$instance_id" >"$work/payload"
+stdin_file=$work/payload
+run "$suspend_command" || fail "suspend from payload: failed: $(cat "$work/err")"
+expect 'suspend from payload: requests' "$(slept_urls)" 1
+stdin_file=
+reset
+not_suspended 'suspend with no id' 'cannot tell which sandbox' 0
+no_api_call 'suspend with no id'
+
+# resume
+
+resume_command=$(step_command resume) || resume_command='exit 1'
+started_urls() { grep -c 'POST .*https://api.agent37.com/v1/instances/ab12cd34ef/start$' "$work/calls"; }
+ssh_calls() { grep -c '^ssh ' "$work/calls"; }
+
+# The result is the one create printed, with the same settings.
+reset
+git -C "$repo" config agent37.user dev
+if create 'before resume' CLAUDE_CODE_OAUTH_TOKEN="$claude_token"; then
+  cp "$work/out" "$work/created"
+  : >"$work/stub/methods"
+  : >"$work/stub/headers"
+  run "$resume_command" || fail "resume: failed: $(cat "$work/err")"
+  expect 'resume: result' "$(cat "$work/out")" "$(cat "$work/created")"
+  expect 'resume: start requests' "$(started_urls)" 1
+  expect 'resume: methods' "$(cat "$work/stub/methods")" POST
+  expect 'resume: key header' "$(cat "$work/stub/headers")" "Authorization: Bearer $api_key"
+  grep -q '^ssh .*ProxyCommand=.* dev@ab12cd34ef.agent37.app true$' "$work/calls" ||
+    fail 'resume: SSH not checked'
+  expect 'resume: temporary files' "$(ls "$work/tmp")" ''
+  no_secrets resume
+fi
+
+# $1 labels the case; the rest are environment. Resume must print a connection.
+resumes() {
+  label=$1
+  shift
+  run "$resume_command" "$@" || fail "$label: failed: $(cat "$work/err")"
+  grep -q '"host":"ab12cd34ef.agent37.app"' "$work/out" || fail "$label: no connection"
+  grep -q '"projectRoot":"/home/node/repo"' "$work/out" || fail "$label: no projectRoot"
+  no_secrets "$label"
+}
+
+recorded
+resumes 'still starting' STUB_START_CODE=202 \
+  STUB_START_BODY='{"id":"ab12cd34ef","status":"starting"}' STUB_STARTING=2
+expect 'still starting: polls' "$(grep -c GET "$work/stub/methods")" 3
+
+recorded
+resumes 'resume after try_again' STUB_BUSY=3
+expect 'resume after try_again: requests' "$(started_urls)" 4
+
+# $1 labels the case, $2 is the expected message, $3 the number of start
+# requests; the rest are environment. Nothing is created or deleted.
+not_resumed() {
+  label=$1 message=$2 requests=$3
+  shift 3
+  run "$resume_command" "$@" && fail "$label: succeeded"
+  grep -q -- "$message" "$work/err" || fail "$label: unexpected message: $(cat "$work/err")"
+  [ ! -s "$work/out" ] || fail "$label: wrote to stdout"
+  expect "$label: requests" "$(started_urls)" "$requests"
+  ! grep -q DELETE "$work/stub/methods" 2>/dev/null || fail "$label: deleted"
+  ! grep -q 'instances -\|instances$' "$work/calls" || fail "$label: created"
+  expect "$label: temporary files" "$(ls "$work/tmp")" ''
+  no_secrets "$label"
+}
+
+recorded
+not_resumed 'never running' 'not running after 5 minutes' 1 STUB_START_CODE=202 \
+  STUB_START_BODY='{"id":"ab12cd34ef","status":"starting"}' STUB_STARTING=999
+expect 'never running: polls are bounded' "$(grep -c GET "$work/stub/methods")" 60
+expect 'never running: no SSH' "$(ssh_calls)" 0
+
+recorded
+not_resumed 'SSH down' 'could not reach' 1 STUB_SSH_DOWN=1
+expect 'SSH down: attempts are bounded' "$(ssh_calls)" 31
+
+recorded
+not_resumed 'deleted sandbox' 'no longer exists' 1 STUB_START_CODE=404
+expect 'deleted sandbox: no SSH' "$(ssh_calls)" 0
+[ -f "$state" ] || fail 'deleted sandbox: state file removed'
+recorded
+not_resumed 'deleted while starting' 'no longer exists' 1 STUB_GET_CODE=404 STUB_START_CODE=202 \
+  STUB_START_BODY='{"id":"ab12cd34ef","status":"starting"}'
+
+recorded
+not_resumed 'always busy on start' 'did not start' 24 STUB_BUSY=99
+recorded
+not_resumed 'start errors' 'did not start' 24 STUB_START_CODE=503
+recorded
+not_resumed 'memory limit' 'too much memory' 1 STUB_START_CODE=409 \
+  STUB_START_BODY='{"error":{"code":"instance_limit_reached","message":"too much memory"}}'
+recorded
+not_resumed 'unpaid' 'add funds' 1 STUB_START_CODE=402 \
+  STUB_START_BODY='{"error":{"code":"insufficient_balance","message":"add funds"}}'
+
+# No state file: the id and checkout come from the payload.
+reset
+printf '{"instanceId":"%s","recipeResult":{"connection":{"projectRoot":"/home/node/repo"},"userData":{"instanceId":"ab12cd34ef","projectRoot":"/home/node/repo"}}}' \
+  "$instance_id" >"$work/payload"
+stdin_file=$work/payload
+resumes 'resume from payload'
+stdin_file=
+reset
+not_resumed 'resume with no id' 'cannot tell which sandbox' 0
+no_api_call 'resume with no id'
+
+reset
+mkdir -p "${state%/*}"
+echo 'instanceId=ab12cd34ef' >"$state"
+not_resumed 'no checkout recorded' 'no checkout' 0
+no_api_call 'no checkout recorded'
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2

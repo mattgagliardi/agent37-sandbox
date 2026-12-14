@@ -71,6 +71,10 @@ No Git credential is sent, so Orca's environment check fails for an `origin` the
 ### Sleep and wake
 `suspend` fetches sandbox work, then calls `POST /sleep`; `502 memory_not_saved` counts as success and `409 try_again` is retried. `resume` calls `POST /start`, polls until `running`, waits for SSH, and prints the connection again.
 
+`suspend` tries `POST /sleep` up to 10 times, 5 seconds apart, also after a lost response or another `5xx`, since sleeping a sleeping instance returns the same ack. A `200` whose `status_reason` is `memory_not_saved` gets the same warning as the `502`. It fails at once on `404` or any other refusal, such as the `400` for a sandbox that is not `running` (Agent37's sleep docs, checked 2026-12-14). It never removes the state file.
+
+`resume` tries `POST /start` up to 24 times, 5 seconds apart, after a lost response, a `5xx` or `409 try_again`. Other refusals, such as `409 instance_limit_reached` or `402`, fail at once with Agent37's message. A `202` is polled like any start. It reads the SSH user from the settings again, and takes `projectRoot` from the state file or the stdin payload (Agent37's start docs, checked 2026-12-14).
+
 ### Auto-sleep relies on Agent37's own idle timer; connecting wakes
 Sandboxes are created with `auto_sleep: true`. Because an open Orca connection counts as activity, the timer runs only after Orca disconnects (app closed, computer asleep or offline), and reconnecting wakes the sandbox through the tunnel with no recipe step. The proxy command never refuses a connection: waking on connect is the wanted behavior. Refusing while a workspace is slept, as the Prized plugin does, was considered and not adopted. The default is 3600 seconds rather than Agent37's 900, to give an unattended task time to finish. Alternatives: keep auto-sleep off (idle sandboxes bill until slept by hand); keep busy agents awake with an in-sandbox heartbeat (needs a public port or the API key inside the sandbox); have the sandbox sleep itself while connected (same key problem, and Orca's reconnect would wake it).
 

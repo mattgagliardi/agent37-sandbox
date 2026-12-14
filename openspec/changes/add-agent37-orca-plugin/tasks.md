@@ -22,8 +22,8 @@
 
 ## 4. Suspend and resume
 
-- [ ] 4.1 Implement `suspend`; verify with tests for success, `409 try_again` retry and `502 memory_not_saved`
-- [ ] 4.2 Implement `resume`; verify with tests for a fresh connection result, the bounded wait timing out, and a deleted sandbox
+- [x] 4.1 Implement `suspend`; verify with tests for success, `409 try_again` retry and `502 memory_not_saved`
+- [x] 4.2 Implement `resume`; verify with tests for a fresh connection result, the bounded wait timing out, and a deleted sandbox
 
 ## 5. Bringing work back
 
