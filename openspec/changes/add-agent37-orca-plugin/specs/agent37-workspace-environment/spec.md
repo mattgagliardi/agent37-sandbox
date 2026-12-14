@@ -24,6 +24,14 @@ Creation SHALL verify the required local tools, API key, SSH key and the reposit
 - **WHEN** the `agent37` CLI, an API key or the SSH key is missing
 - **THEN** creation fails with a message naming what is missing and how to fix it, and no sandbox is created
 
+#### Scenario: Start commit cannot be copied
+- **WHEN** the commit Orca asks to start from is not one that a local branch, tag or `HEAD` leads to
+- **THEN** creation fails with a message saying what to do, and no sandbox is created
+
+#### Scenario: Orca without provisioned checkouts
+- **WHEN** Orca does not ask for the provisioned-checkout result format
+- **THEN** creation fails with a message saying to update Orca, and no sandbox is created
+
 #### Scenario: Repository without origin
 - **WHEN** the local repository has no `origin` remote
 - **THEN** creation fails with a message saying to add one, and no sandbox is created
@@ -34,6 +42,10 @@ Creating an environment SHALL create one sandbox, place the repository in it, an
 #### Scenario: Successful creation
 - **WHEN** the user creates a workspace with the Agent37 recipe
 - **THEN** a sandbox is created, Orca connects to it over SSH as the sandbox's agent user, and the workspace opens on a checkout of the repository
+
+#### Scenario: Workspace branch
+- **WHEN** the sandbox checkout is created
+- **THEN** the workspace is the sandbox's primary checkout, on the branch Orca names at the commit Orca chose, and local branches are unchanged
 
 #### Scenario: Commit identity
 - **WHEN** a commit is made in the sandbox
@@ -173,6 +185,14 @@ Destroying an environment SHALL permanently delete its sandbox, including when c
 #### Scenario: Delete workspace
 - **WHEN** the user deletes the workspace's environment and its work has been fetched
 - **THEN** its sandbox is deleted
+
+#### Scenario: Uncommitted work at delete
+- **WHEN** the user deletes a running workspace that has uncommitted files, without suspending it first
+- **THEN** the files are saved locally before the sandbox is deleted
+
+#### Scenario: Retry after a failed delete
+- **WHEN** a delete failed because work could not be fetched, the cause is fixed, and the user deletes again
+- **THEN** the work is fetched and the sandbox is deleted
 
 #### Scenario: Work cannot be saved
 - **WHEN** sandbox work cannot be fetched and the user has not chosen to discard it

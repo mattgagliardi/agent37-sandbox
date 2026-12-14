@@ -59,7 +59,11 @@ On macOS, if `orca` is not on your `PATH`, it is at
 `/Applications/Orca.app/Contents/Resources/bin/orca`.
 
 To use it, create a workspace and choose **Agent37 Claude Code** under
-**Run on**.
+**Run on**. The workspace is the sandbox's main checkout, on a new branch at the
+commit you chose under **Create From**.
+
+Orca keeps a copy of the plugin's steps with each workspace, so updating the
+plugin does not change workspaces that already exist.
 
 ## Sign in to Claude Code
 
@@ -96,6 +100,20 @@ Creating a sandbox also marks Claude Code's first-run setup as done and trusts
 the checkout and `~/orca/workspaces/<repo-name>`. Claude Code then uses the
 repository's own settings without asking, so **only use repositories you
 trust**.
+
+### The Bypass Permissions warning
+
+Orca starts Claude Code with `--dangerously-skip-permissions`, so in a new
+sandbox Claude Code first warns that it is running in **Bypass Permissions**
+mode. It can show the warning again after a wake. The plugin does not accept it
+for you.
+
+- **Yes, I accept** lets Claude Code run commands without asking, including ones
+  that can read your token in the sandbox.
+- **No, exit** returns you to the shell. Run `claude` there to start it without
+  the flag.
+
+Answer it before typing anything else in that terminal.
 
 ## Settings
 
@@ -166,7 +184,8 @@ template needs `git`, and needs `node` for the Claude Code sign-in.
 **To the sandbox**, when it is created:
 
 - Your local branches, tags and last-fetched `origin` branches, with their
-  history
+  history. If the workspace's branch name is one you already use for another
+  commit, yours stays as it is
 - The `origin` URL, without any password or token in it
 - Your Git name and email
 - The Claude Code token, if you saved one
@@ -242,15 +261,24 @@ This wakes a sleeping sandbox.
 - **First connect** takes several minutes, mostly while Orca uploads its helper
   (about 4.5 minutes in one test). Later connections take seconds.
 
-**Deleting a workspace** fetches the work first and deletes the sandbox only if
-that succeeds. A stopped sandbox is started to fetch it.
+### Delete a workspace
 
-If the fetch fails, the sandbox is kept and keeps billing. Fix the cause and
-delete again. To delete it without its work:
+Orca greys out **Delete Worktree** for these workspaces. Instead, right-click
+the workspace and choose **Remove Project from Orca**. Despite the name, this
+removes that workspace and deletes its sandbox; your local project stays in
+Orca. Wake a sleeping workspace first: removing one while asleep is untested.
+
+The work is fetched first, and the sandbox is deleted only if that succeeds. A
+stopped sandbox is started to fetch it.
+
+If the fetch fails, the sandbox is kept and keeps billing, and Orca says only
+that the VM could not be destroyed. Check that the sandbox is reachable and that
+you can write to your local repository, then choose **Remove Project from Orca**
+again. To delete it without its work:
 
 ```sh
 git config agent37.discard true
-# delete the workspace in Orca, then:
+# remove the workspace in Orca, then:
 git config --unset agent37.discard
 ```
 
@@ -280,7 +308,7 @@ printf 'Authorization: Bearer %s\n' "$AGENT37_API_KEY" |
 
 ### A sandbox deleted outside Orca
 
-Orca may then be unable to delete the workspace ("Could not connect to the
+Orca may then be unable to remove the workspace ("Could not connect to the
 remote Orca runtime"). Find the environment's name and forget it:
 
 ```sh

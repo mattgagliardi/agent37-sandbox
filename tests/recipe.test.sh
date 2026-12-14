@@ -119,6 +119,7 @@ run() {
   : >"$work/calls"
   command_to_run=$1
   shift
+  start=$(git -C "$work/repo" rev-parse -q --verify HEAD 2>/dev/null) || start=
   (cd "$work/repo" && env -i \
     HOME="$work/home" \
     PATH="$work/bin:/usr/bin:/bin" \
@@ -126,6 +127,9 @@ run() {
     STUB_LOG="$work/calls" \
     AGENT37_API_KEY=fake-key-for-tests \
     ORCA_VM_INSTANCE_ID="$instance_id" \
+    ORCA_RECIPE_RESULT_SCHEMA_VERSION=2 \
+    ORCA_REPO_BRANCH=main \
+    ORCA_REPO_REF_HEAD="$start" \
     STUB_DIR="$work/stub" \
     STUB_SANDBOX="$work/sandbox" \
     "$@" \
@@ -149,6 +153,11 @@ step_command() {
     process.stdout.write(value)
   ' "$recipe" "$1"
 }
+
+node -e '
+  const recipe = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
+  process.exit(recipe.checkoutMode === "provisioned-root" ? 0 : 1)
+' "$recipe" || fail 'recipe: checkoutMode is not provisioned-root'
 
 for step in create suspend resume destroy; do
   if ! command=$(step_command "$step"); then
@@ -254,6 +263,32 @@ reset
 refused 'bad number' 'cpu must be a number' AGENT37_CPU=lots
 no_api_call 'bad number'
 
+# What Orca must pass for a provisioned checkout.
+reset
+refused 'old Orca' 'result schema 2' ORCA_RECIPE_RESULT_SCHEMA_VERSION=1
+no_api_call 'old Orca'
+
+reset
+refused 'no branch' 'no branch or start commit' ORCA_REPO_BRANCH=
+no_api_call 'no branch'
+
+reset
+refused 'no start commit' 'no branch or start commit' ORCA_REPO_REF_HEAD=
+no_api_call 'no start commit'
+
+reset
+refused 'bad branch' 'not a branch name' ORCA_REPO_BRANCH='a..b'
+no_api_call 'bad branch'
+
+reset
+refused 'unknown commit' 'not in this repository' ORCA_REPO_REF_HEAD=0000000000000000000000000000000000000001
+no_api_call 'unknown commit'
+
+reset
+loose=$(HOME="$work/home" git -C "$repo" commit-tree -m loose 'HEAD^{tree}')
+refused 'commit on no ref' 'no branch or tag has the commit' ORCA_REPO_REF_HEAD="$loose"
+no_api_call 'commit on no ref'
+
 # A successful create with defaults and a token from the environment.
 reset
 mkdir -p "$sandbox/.claude"
@@ -272,7 +307,8 @@ if create defaults CLAUDE_CODE_OAUTH_TOKEN="$claude_token"; then
     const r = JSON.parse(fs.readFileSync(out, "utf8"))
     const t = r.connection.target
     const check = (ok, what) => { if (!ok) { console.error("FAIL: result: " + what); process.exitCode = 1 } }
-    check(r.schemaVersion === 1 && r.connection.type === "ssh", "version and type")
+    check(r.schemaVersion === 2 && r.connection.type === "ssh", "version and type")
+    check(r.checkoutMode === "provisioned-root", "checkoutMode")
     check(r.connection.projectRoot === sandbox + "/repo", "projectRoot " + r.connection.projectRoot)
     check(t.label && t.host === "ab12cd34ef.agent37.app" && t.port === 22 && t.username === "node", "target")
     check(t.identityFile === home + "/.ssh/id_ed25519" && t.identitiesOnly === true, "identity")
@@ -375,6 +411,38 @@ reset
 )
 if create 'detached HEAD'; then
   expect 'detached commit' "$(git -C "$checkout" rev-parse HEAD)" "$(git -C "$repo" rev-parse HEAD)"
+fi
+
+# A new branch at the commit Orca chose, which is not the one checked out.
+reset
+first=$(git -C "$repo" rev-parse HEAD)
+(export HOME="$work/home"; cd "$repo" && echo two >file && git commit -q -am two)
+if create 'new branch' ORCA_REPO_BRANCH=topic/new ORCA_REPO_REF_HEAD="$first"; then
+  expect 'new branch: name' "$(git -C "$checkout" symbolic-ref --short HEAD)" topic/new
+  expect 'new branch: commit' "$(git -C "$checkout" rev-parse HEAD)" "$first"
+  expect 'new branch: files' "$(cat "$checkout/file")" one
+  expect 'new branch: clean' "$(git -C "$checkout" status --porcelain)" ''
+  expect 'new branch: local repository' "$(git -C "$repo" rev-parse -q --verify refs/heads/topic/new || echo none)" none
+fi
+
+# A name the user already has: their branch stays, and the sandbox's starts where Orca said.
+reset
+first=$(git -C "$repo" rev-parse HEAD)
+(export HOME="$work/home"; cd "$repo" && git checkout -q other && echo two >file &&
+  git commit -q -am two && git checkout -q main)
+theirs=$(git -C "$repo" rev-parse refs/heads/other)
+if create 'taken branch' ORCA_REPO_BRANCH=other ORCA_REPO_REF_HEAD="$first"; then
+  grep -q 'your branch other is at another commit' "$work/err" || fail 'taken branch: no message'
+  expect 'taken branch: sandbox' "$(git -C "$checkout" rev-parse HEAD)" "$first"
+  expect 'taken branch: local' "$(git -C "$repo" rev-parse refs/heads/other)" "$theirs"
+fi
+
+# A start commit that only another remote's branch has.
+reset
+elsewhere=$(HOME="$work/home" git -C "$repo" commit-tree -p HEAD -m elsewhere 'HEAD^{tree}')
+git -C "$repo" update-ref refs/remotes/upstream/main "$elsewhere"
+if create 'other remote' ORCA_REPO_BRANCH=from-upstream ORCA_REPO_REF_HEAD="$elsewhere"; then
+  expect 'other remote: commit' "$(git -C "$checkout" rev-parse HEAD)" "$elsewhere"
 fi
 
 # Failures after the sandbox exists delete it.
@@ -596,6 +664,8 @@ resumes() {
   shift
   run "$resume_command" "$@" || fail "$label: failed: $(cat "$work/err")"
   grep -q '"host":"ab12cd34ef.agent37.app"' "$work/out" || fail "$label: no connection"
+  grep -q '^{"schemaVersion":2,"checkoutMode":"provisioned-root",' "$work/out" ||
+    fail "$label: not a provisioned-root result"
   grep -q '"projectRoot":"/home/node/repo"' "$work/out" || fail "$label: no projectRoot"
   no_secrets "$label"
 }

@@ -19,6 +19,7 @@
 - [x] 3.2 Add `tests/recipe.test.sh` that extracts each command from the recipe, runs `sh -n`, and runs it with stub `curl`, `ssh`, `agent37` and a temporary `HOME`; verify it fails for a deliberately broken command
 - [x] 3.3 Implement `create`: prerequisite checks, settings resolution, sandbox creation and state file, SSH wait, repository transfer, result JSON, cleanup trap. Verify with tests for: missing prerequisites, including no `origin` remote, make no API call; each setting source and default; request body including `auto_sleep` and the idle timeout; local Git identity set in the sandbox; Claude token taken from the environment, then the file, and omitted with a message when neither exists; token written into the sandbox settings and not sent in the request body; first-run and trust flags merged without losing existing keys; `proxyCommand` uses the full Node and `agent37` paths and works without Node on `PATH`; token absent from output, state and arguments; cleanup on a mid-way failure; result matches the SSH schema; API key absent from output, state and arguments
 - [x] 3.4 Implement `destroy` without fetching yet; verify with tests for success, `404`, missing state file with stdin payload, and no id at all
+- [x] 3.5 Switch to a `provisioned-root` checkout, so that Orca does not remove the workspace's files before `destroy` runs; verify with tests for the branch and start commit Orca passes, the schema 2 results, and the refusals before any API call
 
 ## 4. Suspend and resume
 
@@ -39,8 +40,8 @@
 
 ## 7. End-to-end (paid: get the user's OK first)
 
-- [ ] 7.1 Load the plugin with `orca plugin dev load .`, verify the recipe appears for a private test repository with no `orca.yaml`, and run `orca vm recipe doctor agent37-claude-code --provision` if it accepts plugin recipes (otherwise note that and rely on 7.2)
-- [ ] 7.2 Verify in Orca: create a workspace from a private repository, note what Orca's environment check reports and continue with **Open anyway**, confirm `claude` shows no first-run or trust prompt, check branches and `origin`, commit and leave an uncommitted file, sleep, wake, delete; confirm both arrived locally, push the branch from the host, and confirm in Agent37 that no sandbox remains
+- [x] 7.1 Load the plugin with `orca plugin dev load .`, verify the recipe appears for a private test repository with no `orca.yaml`, and run `orca vm recipe doctor agent37-claude-code --provision` if it accepts plugin recipes (otherwise note that and rely on 7.2)
+- [x] 7.2 Verify in Orca: create a workspace from a private repository, note what Orca's environment check reports and continue with **Open anyway**, confirm `claude` shows no first-run or trust prompt, check branches and `origin`, commit and leave an uncommitted file, sleep, wake, delete with **Remove Project from Orca**; confirm both arrived locally, push the branch from the host, and confirm in Agent37 that no sandbox remains
 - [ ] 7.3 Verify sleep through the plugin with a 300-second timeout: stays running while connected, sleeps after quitting Orca, wakes on reconnect, and stays asleep after sleeping the workspace with Orca open
 - [ ] 7.4 Save a `claude setup-token` token, start Orca from the desktop, and verify two workspaces created at once are both signed in; snapshot one, set `git config agent37.template`, and verify a workspace from the snapshot works; delete test sandboxes and snapshots
 

@@ -29,6 +29,13 @@ The reference implementation is `stablyai/orca-plugins/plugins/multipass-recipes
 
 ## Decisions
 
+### The sandbox's checkout is the workspace (`provisioned-root`)
+The recipe sets `checkoutMode: "provisioned-root"`: `create` makes the branch Orca names (`ORCA_REPO_BRANCH`) at the commit Orca chose (`ORCA_REPO_REF_HEAD`) in the sandbox's primary checkout, and `create` and `resume` print result schema 2. `create` refuses before any API call if Orca asked for another schema, or if that commit is not one a branch, tag or `HEAD` leads to, since the bundle could not carry it. Orca 1.4.246 has this mode (added 2026-08-13).
+
+Alternative rejected: Orca's default, a linked worktree added by Orca (decided with the user on 2026-12-14). On delete, Orca 1.4.308 removes that worktree in the sandbox before it runs `destroy`, so uncommitted files were lost in the end-to-end test. No recipe step runs earlier.
+
+The costs, observed on Orca 1.4.308: **Delete Worktree** is greyed out, and the workspace is deleted with **Remove Project from Orca**, which runs `destroy` and leaves the local project in place. Orca stores a copy of the recipe with each workspace, so a fix in a new release does not reach existing ones.
+
 ### Inline POSIX `sh` in the recipe JSON
 Each step is a self-contained script, as in the Multipass plugin. Alternatives: a Node CLI run by `npx` (rejected by the user: avoid extras); scripts copied into each user's repository (loses the "no repo change" property). The cost is JSON-escaped scripts and some duplication between `create` and `resume`.
 
@@ -52,7 +59,7 @@ Orca installs its own helper on the sandbox over SSH; it listens only locally an
 ### Claude Code sign-in by setup token
 The user runs `claude setup-token` once. `create` reads `CLAUDE_CODE_OAUTH_TOKEN`, else `~/.config/agent37/claude-token`. Over SSH, with the token on standard input, it merges it into the `env` block of the sandbox user's `~/.claude/settings.json` (mode 600). It is not sent in the create body: an SSH session does not see instance `env` (spike, 2026-12-13), and leaving it out keeps it off the instance record. The host file exists for the same reason as the API key file. It is not a `git config` setting, which would leave it in listings and repository config. Alternative rejected: snapshotting a signed-in sandbox, because copies of one login share a rotating refresh token and the Sprites plugin warns that they sign each other out.
 
-With a token, `create` also skips Claude Code's first-run prompts by merging `hasCompletedOnboarding: true` into `~/.claude.json`, and `hasTrustDialogAccepted: true` for the checkout and for `$HOME/orca/workspaces/<repo-name>`, where Orca puts worktrees. To be verified: that these skip the prompts, and that trusting that parent folder covers worktrees created under it. Both merges run with the sandbox's `node`; a template without it gets a message and no sign-in. Trusting the folder means Claude Code does not ask before using the repository's own settings.
+With a token, `create` also skips Claude Code's first-run prompts by merging `hasCompletedOnboarding: true` into `~/.claude.json`, and `hasTrustDialogAccepted: true` for the checkout, which is the workspace, and for `$HOME/orca/workspaces/<repo-name>`, where Orca puts any worktree the user adds later. The checkout showed no prompt in the end-to-end test; the parent folder is not yet verified. Both merges run with the sandbox's `node`; a template without it gets a message and no sign-in. Trusting the folder means Claude Code does not ask before using the repository's own settings.
 
 ### Identity and idempotency
 `create` sends `Idempotency-Key: $ORCA_VM_INSTANCE_ID`, `name: $ORCA_VM_INSTANCE_ID`, `auto_sleep: true`, `idle_timeout_seconds`, and writes the returned id to `${XDG_STATE_HOME:-$HOME/.local/state}/orca/agent37/$ORCA_VM_INSTANCE_ID`. A lost response is retried with the same key and body, which returns the same instance. Later steps read the state file, then `userData.instanceId` from the stdin payload. The result's `userData` carries `provider`, `instanceId`, `user` and `projectRoot`. The state file records the SSH user too, and later steps use it rather than the current setting, which may have changed. The state file gains `projectRoot` only once the checkout exists, which tells `destroy` whether there is anything to fetch.
@@ -60,7 +67,7 @@ With a token, `create` also skips Claude Code's first-run prompts by merging `ha
 A `trap` deletes the sandbox on any failure or signal before the result is printed. `destroy` treats `404` as success and removes the state file, but Orca may not reach `destroy` when the sandbox was deleted outside it (see Spike observations). Without an id it exits non-zero naming `$ORCA_VM_INSTANCE_ID`.
 
 ### Repository transfer by `git bundle` over SSH
-Bundle all local refs to a temp file and stream it through `ssh ... 'cat > repo.bundle'` (the exec API body is capped at 1 MB). Clone to `$HOME/<repo-name>` for the SSH user, fetch `refs/remotes/origin/*` from the bundle, check out the current branch, then set `origin` to the local URL with credentials removed: all userinfo from `http` and `https` URLs, and only a password from other schemes, so that `ssh://git@host/…` keeps its user. `projectRoot` is taken from the remote `$HOME`, not assumed. Uncommitted changes are not transferred.
+Bundle all local refs to a temp file and stream it through `ssh ... 'cat > repo.bundle'` (the exec API body is capped at 1 MB). Clone to `$HOME/<repo-name>` for the SSH user, fetch `refs/remotes/origin/*` from the bundle, check out the branch and commit Orca asked for, then set `origin` to the local URL with credentials removed: all userinfo from `http` and `https` URLs, and only a password from other schemes, so that `ssh://git@host/…` keeps its user. `projectRoot` is taken from the remote `$HOME`, not assumed. Uncommitted changes are not transferred.
 
 A custom snapshot can already hold a folder at `$HOME/<repo-name>`, such as an earlier checkout. `create` renames it to `<repo-name>.from-template-<timestamp>` and makes a fresh checkout, deleting nothing.
 
@@ -85,7 +92,7 @@ Sandboxes are created with `auto_sleep: true`. Because an open Orca connection c
 - Uncommitted work: for each sandbox worktree, `git add -A` into a temporary index, `write-tree`, and `commit-tree` on `HEAD`, leaving the real index and files alone. The commit date is taken from `HEAD`, so unchanged content produces the same commit and no new branch. The index copy keeps its modification time. The sandbox records these commits under `refs/agent37-out/`, and they are saved as `agent37/<id>/<branch or worktree folder>-uncommitted` unless a local branch already has them. If this fails, the branches are still fetched. A repository nested inside a worktree is recorded only as a commit id, and changes inside submodules are not saved.
 - Detached HEAD: a commit there is on no branch, so the branch fetch misses it. For each sandbox worktree with a detached HEAD whose commit no local branch contains, it is saved as `agent37/<id>/<worktree folder>-detached`, with the same suffix rule.
 - `create` copies the local `user.name` and `user.email` into the sandbox repository.
-- `destroy` deletes only after a successful fetch. Exceptions: the sandbox is already gone, no checkout was recorded, or `AGENT37_DISCARD` / `git config agent37.discard true` is set. A stopped sandbox is started first. "Already gone" means `GET` returns `404` or a deleted status. `AGENT37_DISCARD` or `agent37.discard` counts when it is `true`, `yes`, `on` or `1`. Before fetching, `destroy` waits for SSH. A failed snapshot blocks the delete like a failed fetch, after the branches have been fetched. Whether Orca lets the user retry a delete whose `destroy` failed is not yet checked (task 7.2).
+- `destroy` deletes only after a successful fetch. Exceptions: the sandbox is already gone, no checkout was recorded, or `AGENT37_DISCARD` / `git config agent37.discard true` is set. A stopped sandbox is started first. "Already gone" means `GET` returns `404` or a deleted status. `AGENT37_DISCARD` or `agent37.discard` counts when it is `true`, `yes`, `on` or `1`. Before fetching, `destroy` waits for SSH. A failed snapshot blocks the delete like a failed fetch, after the branches have been fetched. When `destroy` fails, Orca keeps the workspace and says only that the VM could not be destroyed; choosing **Remove Project from Orca** again retries. Orca 1.4.308 showed no retry under **Settings → Experimental**.
 - To fetch at other times, the user sleeps and wakes the workspace or runs `git fetch` by hand (documented).
 
 All polls are bounded. The recipe also sets `timeoutSeconds` if plugin recipes honor it.
@@ -132,6 +139,18 @@ GitHub charges Actions usage to the repository owner, not to whoever triggered t
 - Orca adds its own hooks to `~/.claude/settings.json`, so any write there must merge.
 - With the sandbox already deleted outside Orca, deleting its workspace in Orca failed with "Could not connect to the remote Orca runtime" and the `destroy` step did not run. `orca environment forget --environment <name> --yes` removed the dead connection.
 
+## End-to-end observations (2026-12-14, Orca 1.4.308)
+
+- With the plugin loaded by `orca plugin dev load`, **Agent37 Claude Code** appeared under **Run on → Per-Workspace Environment** for a private repository with no `orca.yaml`. `orca vm recipe doctor` reads only `orca.yaml` and rejects a plugin recipe (`orca_yaml.exists`).
+- The first `create` took about 40 seconds. Orca's environment check failed on the private `origin` and warned about 3.8 GB free, as expected; **Open anyway** worked.
+- Claude Code showed no first-run or folder trust prompt. Orca started it with `--dangerously-skip-permissions`, which showed Claude Code's Bypass Permissions warning. The plan does not handle this yet.
+- With a linked worktree, **Suspend VM** and wake worked, and delete brought commits back but lost an uncommitted file: Orca had removed the worktree before `destroy` ran.
+- With a temporary `provisioned-root` copy of the recipe: delete brought back commits and uncommitted files; suspend and wake worked once `resume` also printed schema 2; two workspaces created at once were separate, and removing one left the other; with the local repository made read-only, `destroy` kept the sandbox, and removing again afterwards fetched and deleted.
+- Orca warns that recipe scripts get its full environment and suggests `passEnv`. The plan does not handle this yet.
+- Task 7.2 passed with the `provisioned-root` recipe: the environment check failed on the private `origin` and warned about disk space, **Open anyway** worked, Claude Code showed no first-run or trust prompt and answered, the branch, `origin` and commit identity were right, the sandbox stayed asleep for 3.5 minutes after **Suspend VM** and woke on opening, and **Remove Project from Orca** on the running workspace brought back the commits and the uncommitted files (ignored ones excluded) and left no sandbox.
+- After a wake, Orca restarted Claude Code with `--dangerously-skip-permissions`, so the Bypass Permissions warning showed again. Decided with the user: leave the warning for them to answer and describe it in the README, since accepting it for them would turn off a safety prompt.
+- Decided with the user: removing a sleeping workspace stays untested for now.
+
 ## Risks / Trade-offs
 
 - [Orca's SSH client may not behave like system `ssh` with `proxyCommand`, or may reject or prompt on an unknown or changed host key (Agent37 regenerates keys on relocation)] → Spike this against a real sandbox before writing the scripts (task 1). If it fails, stop and revisit the connection decision.
@@ -145,6 +164,8 @@ GitHub charges Actions usage to the repository owner, not to whoever triggered t
 - [Each new sandbox repeats Orca's helper upload, about 4.5 minutes in the spike] → Documented. Whether a custom snapshot can avoid it is left for later.
 - [Auto-sleep does not run the recipe, so work is not fetched then] → It stays on the sandbox disk; the next suspend or destroy fetches it.
 - [Ignored files are not fetched and are lost on delete] → Documented.
+- [A failed delete shows only that the VM could not be destroyed, not the recipe's reason or how to discard] → Documented in the README.
+- [Removing a sleeping workspace has not been tested] → The README says to wake it first.
 - [If every create response is lost, a sandbox can exist with no recorded id] → Idempotent retry; `destroy` names it for manual removal.
 - [A passphrase-protected `id_ed25519` needs an SSH agent] → Documented; scripts use `BatchMode=yes` so they fail fast instead of hanging.
 - [A secret reaches the public history] → Revoke it first; rewriting history does not take back a copy already fetched.
