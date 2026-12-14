@@ -28,8 +28,8 @@
 ## 5. Bringing work back
 
 - [x] 5.1 Add the fetch step to `suspend` and `destroy`; verify with tests against two real local repositories (the stub `ssh` runs commands locally): new branch, fast-forward, diverged, checked-out, and local commits and uncommitted files unchanged
-- [ ] 5.2 Add the uncommitted-changes snapshot and save commits on a detached HEAD in any sandbox worktree; verify with tests that detached commits are saved, in the main checkout and a linked worktree, tracked and untracked changes are saved, ignored files are not, the sandbox index and files are unchanged, and a second run creates nothing new
-- [ ] 5.3 Add the failure rules; verify with tests that a failed fetch still sleeps with a warning, blocks delete, is overridden by the discard setting, and is skipped when no checkout was recorded
+- [x] 5.2 Add the uncommitted-changes snapshot and save commits on a detached HEAD in any sandbox worktree; verify with tests that detached commits are saved, in the main checkout and a linked worktree, tracked and untracked changes are saved, ignored files are not, the sandbox index and files are unchanged, and a second run creates nothing new
+- [x] 5.3 Add the failure rules; verify with tests that a failed fetch still sleeps with a warning, blocks delete, is overridden by the discard setting, and is skipped when no checkout was recorded
 
 ## 6. Documentation and CI
 

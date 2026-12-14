@@ -61,6 +61,7 @@ case $method in
   GET)
     status=running
     [ "$(grep -c GET "$STUB_DIR/methods")" -gt "${STUB_STARTING:-0}" ] || status=starting
+    [ "$(grep -c GET "$STUB_DIR/methods")" -gt 1 ] || status=${STUB_GET_STATUS:-$status}
     printf '{"id":"ab12cd34ef","status":"%s"}' "$status" >"$output"
     printf '%s' "${STUB_GET_CODE:-200}" ;;
   DELETE)
@@ -417,11 +418,17 @@ expect 'all responses lost: posts' "$(grep -c POST "$work/stub/methods")" 4
 
 destroy_command=$(step_command destroy) || destroy_command='exit 1'
 
-# A workspace with a recorded sandbox.
+# A workspace with a recorded sandbox and checkout.
 recorded() {
   reset
   mkdir -p "${state%/*}"
   printf 'instanceId=ab12cd34ef\nprojectRoot=/home/node/repo\n' >"$state"
+}
+# A sandbox whose checkout was never made, so there is nothing to fetch.
+unfinished() {
+  reset
+  mkdir -p "${state%/*}"
+  echo 'instanceId=ab12cd34ef' >"$state"
 }
 deleted_urls() { grep -c 'DELETE .*https://api.agent37.com/v1/instances/ab12cd34ef$' "$work/calls"; }
 
@@ -435,28 +442,28 @@ destroys() {
   no_secrets "$label"
 }
 
-recorded
+unfinished
 destroys 'destroy'
 expect 'destroy: one request' "$(cat "$work/stub/methods")" DELETE
 expect 'destroy: key header' "$(cat "$work/stub/headers")" "Authorization: Bearer $api_key"
 expect 'destroy: temporary files' "$(ls "$work/tmp")" ''
 
-recorded
+unfinished
 destroys 'already deleted' STUB_DELETE_CODE=404
 grep -q 'already gone' "$work/err" || fail 'already deleted: no message'
 
-recorded
+unfinished
 mkdir -p "$work/home/.config/agent37"
 printf '{\n  "apiKey": "%s"\n}\n' "$api_key" >"$work/home/.config/agent37/config.json"
 destroys 'saved key' AGENT37_API_KEY=
 
-recorded
+unfinished
 destroys 'busy then deleted' STUB_BUSY=2
 expect 'busy: requests' "$(grep -c DELETE "$work/stub/methods")" 3
 
 # A refusal keeps the record, so a later run can try again.
 for code in 401 503; do
-  recorded
+  unfinished
   run "$destroy_command" STUB_DELETE_CODE=$code && fail "HTTP $code: succeeded"
   grep -q 'could not delete sandbox ab12cd34ef' "$work/err" || fail "HTTP $code: no message"
   [ -f "$state" ] || fail "HTTP $code: state file removed"
@@ -777,14 +784,203 @@ for step in suspend destroy; do
   in_repo worktree remove --force "$work/tmp-worktree-$step"
 done
 
-# A fetch that fails is reported.
+# Uncommitted changes and commits on a detached HEAD.
+# Everything a sandbox worktree $1 holds that a snapshot must not touch.
+worktree_state() {
+  HOME="$sandbox" git -C "$1" status --porcelain --ignored
+  HOME="$sandbox" git -C "$1" ls-files --stage
+  HOME="$sandbox" git -C "$1" rev-parse HEAD
+  cat "$1"/file* "$1"/new* 2>/dev/null
+}
+# File $2 as saved on local branch $1.
+saved() { in_repo show "$1:$2" 2>/dev/null || echo missing; }
+linked=$sandbox/orca/workspaces/repo/my.tree
+
 for step in suspend destroy; do
   case $step in suspend) command=$suspend_command ;; *) command=$destroy_command ;; esac
   reset
-  create "$step without fetch" || continue
-  run "$command" STUB_SSH_DOWN=1 || fail "$step, SSH down: failed: $(cat "$work/err")"
-  grep -q 'could not fetch' "$work/err" || fail "$step, SSH down: no warning"
+  create "$step snapshot" || continue
+  cp "$state" "$work/record"
+
+  # The main checkout: staged, unstaged, untracked and ignored files.
+  echo '*.ignored' >>"$checkout/.git/info/exclude"
+  echo two >"$checkout/file"
+  echo staged >"$checkout/new-staged"
+  in_sandbox add new-staged
+  echo untracked >"$checkout/new-untracked"
+  echo secret >"$checkout/new.ignored"
+  # A linked worktree with a detached commit, and changes on top of it.
+  in_sandbox worktree add -q --detach "$linked" main
+  (
+    export HOME="$sandbox"
+    cd "$linked" && echo detached >file-detached && git add file-detached &&
+      git commit -q -m detached && echo more >file
+  ) || fail "$step: could not make the linked worktree"
+  detached=$(HOME="$sandbox" git -C "$linked" rev-parse HEAD)
+  before=$(worktree_state "$checkout"; worktree_state "$linked")
+
+  run "$command" || fail "$step snapshot: failed: $(cat "$work/err")"
+  expect "$step: sandbox unchanged" "$(worktree_state "$checkout"; worktree_state "$linked")" "$before"
+  main_saved=$prefix/main-uncommitted
+  expect "$step: tracked change" "$(saved $main_saved file)" two
+  expect "$step: staged file" "$(saved $main_saved new-staged)" staged
+  expect "$step: untracked file" "$(saved $main_saved new-untracked)" untracked
+  expect "$step: ignored file" "$(saved $main_saved new.ignored)" missing
+  expect "$step: snapshot parent" "$(tip "$repo" $main_saved~1)" "$(tip "$checkout" main)"
+  expect "$step: local main untouched" "$(in_repo status --porcelain)$(cat "$repo/file")" one
+  expect "$step: detached commit" "$(tip "$repo" $prefix/my-tree-detached)" "$detached"
+  expect "$step: linked changes" "$(saved $prefix/my-tree-uncommitted file)" more
+  expect "$step: linked parent" "$(tip "$repo" $prefix/my-tree-uncommitted~1)" "$detached"
+  expect "$step: snapshot temporary refs" "$(in_repo for-each-ref refs/agent37-incoming)" ''
+  expect "$step: snapshot temporary files" "$(ls "$work/tmp" | grep -v '^tmp-worktree')" ''
+
+  # Nothing new the second time, even a second later.
+  refs=$(local_refs)
+  /bin/sleep 1
+  cp "$work/record" "$state"
+  run "$command" || fail "$step snapshot again: failed: $(cat "$work/err")"
+  expect "$step: same snapshot" "$(local_refs)" "$refs"
+
+  # Changed work gets a numbered branch and the earlier one stays.
+  first=$(tip "$repo" $main_saved)
+  echo three >"$checkout/file"
+  cp "$work/record" "$state"
+  run "$command" || fail "$step snapshot changed: failed: $(cat "$work/err")"
+  expect "$step: earlier snapshot kept" "$(tip "$repo" $main_saved)" "$first"
+  expect "$step: newer snapshot" "$(saved $main_saved-2 file)" three
+
+  # A detached HEAD that a local branch already has is not saved again.
+  reset
+  create "$step detached on a branch" || continue
+  in_sandbox checkout -q --detach
+  run "$command" || fail "$step detached on a branch: failed: $(cat "$work/err")"
+  expect "$step: nothing to save" "$(in_repo for-each-ref refs/heads/agent37)" ''
+
+  # If the snapshot fails, branches still come back.
+  reset
+  create "$step snapshot fails" || continue
+  sandbox_commit new-branch still-fetched
+  # suspend carries on; destroy stops, so that nothing is lost.
+  if run "$command" STUB_SSH_FAIL='sh -s'; then result=0; else result=1; fi
+  case $step in suspend) wanted=0 ;; *) wanted=1 ;; esac
+  expect "$step, snapshot fails: exit" "$result" "$wanted"
+  expect "$step: branch without snapshot" "$(tip "$repo" new-branch)" "$(tip "$checkout" new-branch)"
+  grep -q 'could not save uncommitted' "$work/err" || fail "$step, snapshot fails: no warning"
 done
+
+# A failed fetch still sleeps the sandbox, with a warning.
+reset
+if create 'suspend without fetch'; then
+  : >"$work/stub/methods"
+  run "$suspend_command" STUB_SSH_DOWN=1 || fail "suspend, SSH down: failed: $(cat "$work/err")"
+  grep -q 'could not fetch' "$work/err" || fail 'suspend, SSH down: no warning'
+  expect 'suspend, SSH down: slept' "$(slept_urls)" 1
+fi
+
+# destroy keeps the sandbox unless its work came back.
+# $1 labels the case, $2 is the expected message; the rest are environment.
+kept() {
+  label=$1 message=$2
+  shift 2
+  run "$destroy_command" "$@" && fail "$label: succeeded"
+  grep -q -- "$message" "$work/err" || fail "$label: unexpected message: $(cat "$work/err")"
+  grep -q 'sandbox ab12cd34ef was not deleted' "$work/err" || fail "$label: does not say it was kept"
+  grep -q 'git config agent37.discard true' "$work/err" || fail "$label: does not say how to discard"
+  expect "$label: delete requests" "$(deleted_urls)" 0
+  [ -f "$state" ] || fail "$label: state file removed"
+  expect "$label: temporary refs" "$(in_repo for-each-ref refs/agent37-incoming)" ''
+  expect "$label: temporary files" "$(ls "$work/tmp")" ''
+  no_secrets "$label"
+}
+# A created workspace with one commit to bring back and no calls recorded yet.
+with_work() {
+  reset
+  create "$1" || return 1
+  sandbox_commit new-branch work
+  : >"$work/stub/methods"
+}
+fetched() {
+  expect "$1: fetched" "$(tip "$repo" new-branch)" "$(tip "$checkout" new-branch)"
+}
+methods() { tr '\n' ' ' <"$work/stub/methods"; }
+
+if with_work 'SSH down'; then
+  kept 'SSH down' 'could not fetch' STUB_SSH_DOWN=1
+  expect 'SSH down: attempts are bounded' "$(ssh_calls)" 32
+fi
+if with_work 'snapshot fails'; then
+  kept 'snapshot fails' 'could not fetch' STUB_SSH_FAIL='sh -s'
+  fetched 'snapshot fails'
+fi
+# A Git that cannot list worktrees must not count as nothing to save.
+mkdir "$work/badgit"
+cat >"$work/badgit/git" <<STUB
+#!/bin/sh
+[ "\$1" != worktree ] || exit 1
+exec $(command -v git) "\$@"
+STUB
+chmod +x "$work/badgit/git"
+if with_work 'worktrees unlisted'; then
+  kept 'worktrees unlisted' 'could not fetch' STUB_REMOTE_PATH="$work/badgit:/usr/bin:/bin"
+fi
+
+if with_work 'fetch then delete'; then
+  run "$destroy_command" || fail "fetch then delete: failed: $(cat "$work/err")"
+  fetched 'fetch then delete'
+  expect 'fetch then delete: requests' "$(methods)" 'GET DELETE '
+  [ ! -e "$state" ] || fail 'fetch then delete: state file left'
+fi
+
+# Discarding deletes without looking at the sandbox.
+for how in environment config; do
+  if with_work "discard by $how"; then
+    if [ "$how" = config ]; then
+      git -C "$repo" config agent37.discard true
+      run "$destroy_command" STUB_SSH_DOWN=1
+    else
+      run "$destroy_command" STUB_SSH_DOWN=1 AGENT37_DISCARD=1
+    fi || fail "discard by $how: failed: $(cat "$work/err")"
+    expect "discard by $how: requests" "$(methods)" 'DELETE '
+    expect "discard by $how: no SSH" "$(ssh_calls)" 0
+    grep -q 'discarding' "$work/err" || fail "discard by $how: no message"
+  fi
+done
+if with_work 'discard turned off'; then
+  git -C "$repo" config agent37.discard true
+  kept 'discard turned off' 'could not fetch' STUB_SSH_DOWN=1 AGENT37_DISCARD=false
+fi
+
+# No checkout recorded: nothing to fetch.
+unfinished
+run "$destroy_command" STUB_SSH_DOWN=1 || fail "no checkout: failed: $(cat "$work/err")"
+expect 'no checkout: requests' "$(methods)" 'DELETE '
+expect 'no checkout: no SSH' "$(ssh_calls)" 0
+
+# A sandbox already deleted elsewhere has nothing to fetch.
+recorded
+run "$destroy_command" STUB_SSH_DOWN=1 STUB_GET_CODE=404 STUB_DELETE_CODE=404 ||
+  fail "gone: failed: $(cat "$work/err")"
+expect 'gone: requests' "$(methods)" 'GET DELETE '
+expect 'gone: no SSH' "$(ssh_calls)" 0
+[ ! -e "$state" ] || fail 'gone: state file left'
+
+# A stopped sandbox is started first.
+if with_work 'stopped'; then
+  run "$destroy_command" STUB_GET_STATUS=stopped || fail "stopped: failed: $(cat "$work/err")"
+  fetched 'stopped'
+  expect 'stopped: requests' "$(methods)" 'GET POST DELETE '
+  expect 'stopped: start' "$(grep -c 'POST .*/instances/ab12cd34ef/start$' "$work/calls")" 1
+fi
+if with_work 'cannot start'; then
+  kept 'cannot start' 'did not start.*add funds' STUB_GET_STATUS=stopped STUB_START_CODE=402 \
+    STUB_START_BODY='{"error":{"code":"insufficient_balance","message":"add funds"}}'
+  expect 'cannot start: no SSH' "$(ssh_calls)" 0
+fi
+if with_work 'never running'; then
+  kept 'never running' 'not running after 5 minutes' STUB_STARTING=999
+  expect 'never running: polls are bounded' "$(grep -c GET "$work/stub/methods")" 61
+  expect 'never running: no start' "$(grep -c POST "$work/stub/methods")" 0
+fi
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
