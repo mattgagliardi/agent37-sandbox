@@ -38,7 +38,12 @@ copies that were already fetched.
 
 ## Known limits
 
-These are by design and described in the [README](README.md):
+These are known. The first two are by design and described in the
+[README](README.md); the third comes from how Orca combines recipes.
 
 - Anything running in a sandbox can read the Claude Code token.
 - SSH host keys are not checked. The connection goes through Agent37's tunnel.
+- A repository's own `orca.yaml` can define a recipe with the id
+  `agent37-claude-code`. Orca then uses it instead of this plugin's, and it runs
+  on your computer. Check the `orca.yaml` of a repository you did not write
+  before you create a workspace from it.

@@ -75,7 +75,7 @@ The user SHALL be able to override the template, SSH user, CPU, memory, disk, re
 - **THEN** the sandbox is created from `agent37-claude-code`
 
 #### Scenario: Per-repository override
-- **WHEN** a repository is configured to use another template, such as a custom snapshot
+- **WHEN** a repository is configured to use another template, such as a custom image
 - **THEN** workspaces for that repository use it and other repositories are unaffected
 
 #### Scenario: Untrusted repository content

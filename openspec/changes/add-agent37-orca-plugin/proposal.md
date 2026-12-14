@@ -8,7 +8,7 @@ Orca can run each workspace in its own disposable environment, but it has no way
 
 - Add an Orca plugin (this repository's root) that contributes one environment recipe, `agent37-claude-code`, with `create`, `suspend`, `resume` and `destroy` steps.
 - The recipe connects over SSH through Agent37's tunnel. Orca installs its own helper on the sandbox over SSH; it listens only locally and no public port is opened.
-- The sandbox template defaults to `agent37-claude-code` and can be overridden per repository or per machine without editing the plugin, including with a custom snapshot.
+- The sandbox template defaults to `agent37-claude-code` and can be overridden per repository or per machine without editing the plugin, including with a custom image.
 - New sandboxes receive a copy of the local repository, so private repositories need no Git credentials in the sandbox.
 - The sandbox's primary checkout is the workspace (Orca's `provisioned-root` mode), so that deleting a workspace cannot remove uncommitted files before they are fetched.
 - Sleeping or deleting a workspace first fetches the sandbox's commits, and a snapshot of its uncommitted changes, into the local repository. The user pushes from their own computer. Existing local work is never overwritten.

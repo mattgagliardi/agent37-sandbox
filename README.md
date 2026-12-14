@@ -8,8 +8,8 @@ Code. The sandbox is created, slept, woken and deleted with the workspace.
 creates paid sandboxes on your own Agent37 account.** Read
 [Costs and cleanup](#costs-and-cleanup) before you use it.
 
-**Status:** not yet tested end to end through Orca. It is tested offline
-against stand-ins for Agent37.
+**Status:** tested end to end on macOS with Orca 1.4.308, and offline against
+stand-ins for Agent37. It has not been used with Orca on Linux.
 
 ## Prerequisites
 
@@ -64,6 +64,18 @@ commit you chose under **Create From**.
 
 Orca keeps a copy of the plugin's steps with each workspace, so updating the
 plugin does not change workspaces that already exist.
+
+### Your environment variables
+
+Orca runs the plugin's steps on your computer with its whole environment,
+including any API keys and tokens in it. **Settings → Experimental** names the
+ones that look like credentials. The plugin reads only what it needs and does not
+send your environment to the sandbox (your SSH settings may send locale
+variables), but the programs it starts, such as `curl`, `ssh`, `git` and
+`agent37`, inherit it.
+
+Orca's `passEnv` option, which limits this, does not work for plugin recipes. To
+pass along less, start Orca from the Dock or your app menu, not from a terminal.
 
 ## Sign in to Claude Code
 
@@ -150,34 +162,46 @@ git config agent37.idleTimeout 7200
 
 A file in a cloned repository cannot change these settings.
 
-### Custom snapshots
+### Custom images
 
-To start workspaces with your tools already installed,
-[snapshot](https://www.agent37.com/docs/agents-api/instances/snapshot) a
-sandbox you have set up, with `AGENT37_API_KEY` set:
+To start workspaces with your tools already installed, build an Agent37
+[custom image](https://www.agent37.com/docs/agents-api/custom-image) from the
+Claude Code base image. Put this `Dockerfile` in an empty folder, with your own
+tools in place of `jq`:
+
+```dockerfile
+FROM ghcr.io/agent37-platform/claude-code-base:latest
+
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends jq \
+ && rm -rf /var/lib/apt/lists/*
+USER node
+```
+
+Then build it on Agent37 and tell the plugin to use it:
+
+```sh
+agent37 templates build path/to/folder --name my-image
+git config agent37.template my-image
+```
+
+Everything in the folder is uploaded, so keep secrets out of it. Do not install
+anything under `/home/node`: the sandbox's own disk hides it. The base image
+does not have the app integrations that `agent37-claude-code` adds. Rebuild to
+get newer versions.
+
+The default `agent37-claude-code` sandboxes
+[cannot be snapshotted](https://www.agent37.com/docs/agents-api/instances/snapshot),
+so set up your tools in an image instead. To delete an image you no longer use:
 
 ```sh
 printf 'Authorization: Bearer %s\n' "$AGENT37_API_KEY" |
-  curl -sS -X POST -H @- -H 'Content-Type: application/json' \
-    -d '{"name":"my-setup"}' \
-    https://api.agent37.com/v1/instances/<id>/snapshot
-git config agent37.template my-setup
+  curl -sS -X DELETE -H @- https://api.agent37.com/v1/templates/my-image
 ```
 
-**A snapshot of a workspace sandbox contains your Claude token and your
-repository.** Before taking one, remove the `env` entry from
-`~/.claude/settings.json` in the sandbox, along with the checkout and
-`~/orca/workspaces`, and keep the template private. A snapshot is billed for
-storage until you delete its template:
-
-```sh
-printf 'Authorization: Bearer %s\n' "$AGENT37_API_KEY" |
-  curl -sS -X DELETE -H @- https://api.agent37.com/v1/templates/my-setup
-```
-
-If a snapshot already holds a folder with the repository's name, it is renamed
-to `<repo-name>.from-template-<time>` and a fresh checkout is made. The
-template needs `git`, and needs `node` for the Claude Code sign-in.
+If a template already holds a folder with the repository's name, it is renamed
+to `<repo-name>.from-template-<time>` and a fresh checkout is made. A template
+needs `git`, and needs `node` for the Claude Code sign-in.
 
 ## What is copied
 
@@ -258,8 +282,9 @@ This wakes a sleeping sandbox.
 - **Waking:** reconnecting wakes the sandbox. So does any other SSH connection
   to it. If Agent37 could not save its memory, it boots fresh: files are kept,
   running processes are not.
-- **First connect** takes several minutes, mostly while Orca uploads its helper
-  (about 4.5 minutes in one test). Later connections take seconds.
+- **First connect** to a new sandbox includes uploading Orca's helper. It took
+  under a minute in most tests and about 4.5 minutes in one. Later connections
+  take seconds.
 
 ### Delete a workspace
 
