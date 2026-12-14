@@ -47,6 +47,6 @@
 
 ## 8. Publish (public and hard to undo: get the user's OK first)
 
-- [ ] 8.1 Repeat the scan from 2.3 on every branch to be pushed, then create the public repository and push; verify GitHub detects the MIT license
-- [ ] 8.2 Turn on secret scanning, push protection, private vulnerability reporting and the lockdown design.md lists (issues and pull requests off, GitHub-owned actions only, approval for outside runs, rulesets for `main` and `v*`); verify each setting, and that the workflow passes on Linux and macOS
+- [x] 8.1 Repeat the scan from 2.3 on every branch to be pushed, then create the public repository and push; verify GitHub detects the MIT license
+- [x] 8.2 Turn on secret scanning, push protection, private vulnerability reporting and the lockdown design.md lists (issues and pull requests off, GitHub-owned actions only, approval for outside runs, rulesets for `main` and `v*`); verify each setting, and that the workflow passes on Linux and macOS
 - [ ] 8.3 Add the `orca-plugin` topic, tag `v<version>` matching the manifest and push the tag; verify the listing at `https://orca.dev/plugins/<owner>/<repo>` and that installing from it offers the recipe

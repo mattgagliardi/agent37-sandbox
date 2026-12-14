@@ -130,6 +130,7 @@ Decided on 2026-12-14: the owner has little time to maintain the plugin, and the
 - Rulesets block force pushes and deletion on `main`, and updates and deletion of `v*` tags, with no bypass.
 - There is no Dependabot version updating: its updates arrive as pull requests. Action pins and `gitleaks` are updated by hand, and a stale pin affects only this repository's checks.
 - The repository is not archived, because the directory leaves archived repositories out.
+- Verified on 2026-12-14: rulesets work on a public repository of a free personal account, and **Report a vulnerability** is still offered with issues off.
 
 ## Spike observations (2026-12-13, Orca 1.4.308)
 
