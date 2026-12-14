@@ -34,8 +34,8 @@
 ## 6. Documentation and CI
 
 - [x] 6.1 Write `README.md`: prerequisites, install and enable, settings, the Cloud VM setting, creating, saving and revoking the `claude setup-token` token, custom snapshots, what is transferred each way, the need for an `origin` remote, **Open anyway** for private repositories, folder trust, the first-connect time, disk size, clearing a workspace whose sandbox was deleted outside Orca (`orca environment forget`), pushing from your computer, fetching by hand, discarding, auto-sleep behavior, costs and manual cleanup; verify every command in it runs or matches `--help`. State that the plugin is unofficial and creates paid sandboxes on the user's own account
-- [ ] 6.2 Add `SECURITY.md` (private vulnerability reporting) and `CONTRIBUTING.md` (tests, no secrets, no paid resources); verify their links and commands
-- [ ] 6.3 Add the test workflow and Dependabot configuration as design.md describes; verify with `actionlint` and check each rule in the design against the files
+- [x] 6.2 Add `SECURITY.md` (private vulnerability reporting) and `CONTRIBUTING.md` (tests, no secrets, no paid resources); verify their links and commands
+- [x] 6.3 Add the test workflow and Dependabot configuration as design.md describes; verify with `actionlint` and check each rule in the design against the files
 
 ## 7. End-to-end (paid: get the user's OK first)
 
