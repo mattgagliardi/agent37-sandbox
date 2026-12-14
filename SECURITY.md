@@ -6,15 +6,12 @@ Report it privately. On the repository's GitHub page, open the
 **Security and quality** tab and click **Report a vulnerability**
 ([how it works](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/privately-reporting-a-security-vulnerability)).
 
-Do not put the details in a public issue or pull request. If there is no
-**Report a vulnerability** button, open an issue that only asks for a private
-contact.
-
 Include the plugin version, your operating system and the steps to reproduce.
 Remove API keys, tokens, sandbox ids and private hostnames from anything you
 send.
 
-Fixes are made to the latest release only.
+This plugin has [limited maintenance](README.md). No response time is promised,
+and fixes are made to the latest release only.
 
 ## What is in scope
 

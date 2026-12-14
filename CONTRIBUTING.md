@@ -1,7 +1,8 @@
 # Contributing
 
-Report security problems as described in [SECURITY.md](SECURITY.md), not in an
-issue.
+This plugin has limited maintenance, so issues and pull requests are turned off.
+You are welcome to fork it; this file is for that. Report security problems as
+described in [SECURITY.md](SECURITY.md).
 
 ## Layout
 
@@ -41,7 +42,7 @@ openspec validate add-agent37-orca-plugin --strict
 ## Rules for the recipe
 
 [design.md](openspec/changes/add-agent37-orca-plugin/design.md) gives the
-reasons. Open an issue before changing one of these.
+reasons.
 
 - Each step is inline POSIX `sh` that stands alone. It cannot call a file in
   this repository, so steps repeat some code. Change every copy.

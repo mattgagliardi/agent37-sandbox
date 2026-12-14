@@ -120,8 +120,16 @@ GitHub charges Actions usage to the repository owner, not to whoever triggered t
 - One test workflow on `ubuntu-latest` and `macos-latest`, on pushes to `main` and on `pull_request`, never `pull_request_target`.
 - No larger or self-hosted runners, artifacts, caches or repository secrets. A self-hosted runner is also unsafe on a public repository.
 - `permissions: contents: read`, third-party actions pinned to commit SHAs, `timeout-minutes` on every job, and superseded runs cancelled.
-- `gitleaks` is a pinned release checked against its checksum. Dependabot updates action pins.
-- Outside contributors' runs need approval, and `main` is protected.
+- `gitleaks` is a pinned release checked against its checksum.
+- Outside contributors' runs need approval, and only GitHub's own actions, pinned by commit, are allowed.
+
+### Locked down for limited maintenance
+Decided on 2026-12-14: the owner has little time to maintain the plugin, and the README says so.
+
+- Issues, pull requests, the wiki, projects and discussions are turned off. Private vulnerability reporting is the only inbox, because the plugin runs scripts on users' computers.
+- Rulesets block force pushes and deletion on `main`, and updates and deletion of `v*` tags, with no bypass.
+- There is no Dependabot version updating: its updates arrive as pull requests. Action pins and `gitleaks` are updated by hand, and a stale pin affects only this repository's checks.
+- The repository is not archived, because the directory leaves archived repositories out.
 
 ## Spike observations (2026-12-13, Orca 1.4.308)
 

@@ -8,6 +8,11 @@ Code. The sandbox is created, slept, woken and deleted with the workspace.
 creates paid sandboxes on your own Agent37 account.** Read
 [Costs and cleanup](#costs-and-cleanup) before you use it.
 
+**Limited maintenance:** I have little time to maintain this plugin. Issues and
+pull requests are turned off, and a change in Orca, Agent37 or Claude Code may
+break it without a prompt fix. You are welcome to fork it. Report security
+problems [privately](SECURITY.md).
+
 **Status:** tested end to end on macOS with Orca 1.4.308, and offline against
 stand-ins for Agent37. It has not been used with Orca on Linux.
 
@@ -48,7 +53,7 @@ and must not be a shallow clone.
 2. Install the plugin from **Settings → Plugins**, or from a terminal:
 
    ```sh
-   orca plugin install <owner>/<repo>
+   orca plugin install mattgagliardi/agent37-sandbox
    ```
 
    The command stops, lists what the plugin may do and prints an approval
