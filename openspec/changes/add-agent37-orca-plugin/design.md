@@ -131,6 +131,7 @@ Decided on 2026-12-14: the owner has little time to maintain the plugin, and the
 - There is no Dependabot version updating: its updates arrive as pull requests. Action pins and `gitleaks` are updated by hand, and a stale pin affects only this repository's checks.
 - The repository is not archived, because the directory leaves archived repositories out.
 - Verified on 2026-12-14: rulesets work on a public repository of a free personal account, and **Report a vulnerability** is still offered with issues off.
+- `v0.1.0` was published the same day and listed within an hour. `orca plugin install mattgagliardi/agent37-sandbox` installed it, offering the `agent37-claude-code` recipe.
 
 ## Spike observations (2026-12-13, Orca 1.4.308)
 
