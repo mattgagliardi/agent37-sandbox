@@ -127,7 +127,7 @@ When the user has provided a long-lived Claude Code token, the recipe SHALL give
 - **THEN** the workspace is still created and a message says Claude Code is not signed in and how to provide a token
 
 ### Requirement: Sandbox work is brought back to the local repository
-Before suspending or destroying an environment, the recipe SHALL fetch the sandbox's branches into the local repository, without sending Git credentials to the sandbox.
+Before suspending or destroying an environment, the recipe SHALL fetch the sandbox's branches, and any commits on a detached HEAD in its worktrees, into the local repository, without sending Git credentials to the sandbox.
 
 #### Scenario: New or fast-forward branch
 - **WHEN** a sandbox branch does not exist locally, or the local branch of that name can fast-forward to it and is not checked out
@@ -136,6 +136,10 @@ Before suspending or destroying an environment, the recipe SHALL fetch the sandb
 #### Scenario: Branch that cannot be updated safely
 - **WHEN** the local branch of the same name has diverged or is checked out
 - **THEN** it is left unchanged and the sandbox commits are saved under an `agent37/<sandbox>/` branch
+
+#### Scenario: Commits on a detached HEAD
+- **WHEN** a sandbox worktree has a detached HEAD on a commit that no local branch contains
+- **THEN** the commit is saved under an `agent37/<sandbox>/...-detached` branch
 
 #### Scenario: Uncommitted changes
 - **WHEN** a sandbox worktree has uncommitted or untracked files that are not ignored

@@ -278,6 +278,7 @@ if create defaults CLAUDE_CODE_OAUTH_TOKEN="$claude_token"; then
     check(!("jumpHost" in t), "jumpHost set")
     check(r.userData.provider === "agent37" && r.userData.instanceId === "ab12cd34ef", "userData")
     check(r.userData.projectRoot === sandbox + "/repo", "userData projectRoot")
+    check(r.userData.user === "node", "userData user")
 
     const settings = JSON.parse(fs.readFileSync(sandbox + "/.claude/settings.json", "utf8"))
     check(settings.env.CLAUDE_CODE_OAUTH_TOKEN === "fake-claude-token", "token not written")
@@ -298,7 +299,8 @@ if create defaults CLAUDE_CODE_OAUTH_TOKEN="$claude_token"; then
   env -i PATH=/nonexistent STUB_LOG="$work/calls" /bin/sh -c "$proxy" || fail 'proxy command did not run'
   expect 'proxy call' "$(cat "$work/calls")" 'agent37 tunnel ab12cd34ef.agent37.app'
 
-  expect 'state file' "$(cat "$state")" "$(printf 'instanceId=ab12cd34ef\nprojectRoot=%s' "$checkout")"
+  expect 'state file' "$(cat "$state")" \
+    "$(printf 'instanceId=ab12cd34ef\nuser=node\nprojectRoot=%s' "$checkout")"
   expect 'branch' "$(git -C "$checkout" symbolic-ref --short HEAD)" main
   expect 'refs' "$(git -C "$checkout" for-each-ref --format='%(refname)' | tr '\n' ' ')" \
     'refs/heads/main refs/heads/other refs/remotes/origin/HEAD refs/remotes/origin/main refs/tags/v1 '
@@ -569,7 +571,8 @@ if create 'before resume' CLAUDE_CODE_OAUTH_TOKEN="$claude_token"; then
   cp "$work/out" "$work/created"
   : >"$work/stub/methods"
   : >"$work/stub/headers"
-  run "$resume_command" || fail "resume: failed: $(cat "$work/err")"
+  git -C "$repo" config agent37.user changed
+  run "$resume_command" AGENT37_USER=alsochanged || fail "resume: failed: $(cat "$work/err")"
   expect 'resume: result' "$(cat "$work/out")" "$(cat "$work/created")"
   expect 'resume: start requests' "$(started_urls)" 1
   expect 'resume: methods' "$(cat "$work/stub/methods")" POST
@@ -589,6 +592,15 @@ resumes() {
   grep -q '"projectRoot":"/home/node/repo"' "$work/out" || fail "$label: no projectRoot"
   no_secrets "$label"
 }
+
+# The user comes from the state file, else the payload, else the settings.
+recorded
+echo 'user=saved' >>"$state"
+resumes 'saved user' AGENT37_USER=setting
+grep -q '"username":"saved"' "$work/out" || fail 'saved user: not used'
+recorded
+resumes 'user from setting' AGENT37_USER=setting
+grep -q '"username":"setting"' "$work/out" || fail 'user from setting: not used'
 
 recorded
 resumes 'still starting' STUB_START_CODE=202 \
@@ -649,6 +661,11 @@ printf '{"instanceId":"%s","recipeResult":{"connection":{"projectRoot":"/home/no
   "$instance_id" >"$work/payload"
 stdin_file=$work/payload
 resumes 'resume from payload'
+printf '{"recipeResult":{"userData":{"instanceId":"ab12cd34ef","user":"payloaduser","projectRoot":"/home/node/repo"}}}' \
+  >"$work/payload"
+reset
+resumes 'user from payload' AGENT37_USER=setting
+grep -q '"username":"payloaduser"' "$work/out" || fail 'user from payload: not used'
 stdin_file=
 reset
 not_resumed 'resume with no id' 'cannot tell which sandbox' 0
@@ -659,6 +676,115 @@ mkdir -p "${state%/*}"
 echo 'instanceId=ab12cd34ef' >"$state"
 not_resumed 'no checkout recorded' 'no checkout' 0
 no_api_call 'no checkout recorded'
+
+# fetching work back, with suspend and destroy
+
+# Sandbox branches are saved under this name.
+prefix=agent37/00000000
+
+# Git in the sandbox checkout, or in the local repository.
+in_sandbox() { HOME="$sandbox" git -C "$checkout" "$@"; }
+in_repo() { HOME="$work/home" git -C "$repo" "$@"; }
+# $1 branch, $2 file content: a new commit in the sandbox or locally.
+sandbox_commit() {
+  in_sandbox checkout -q "$1" 2>/dev/null || in_sandbox checkout -q -b "$1"
+  echo "$2" >"$checkout/file-$2" && in_sandbox add . && in_sandbox commit -q -m "$2"
+}
+local_commit() {
+  in_repo checkout -q "$1"
+  echo "$2" >"$repo/file-$2" && in_repo add "file-$2" && in_repo commit -q -m "$2"
+}
+tip() { git -C "$1" rev-parse -q --verify "refs/heads/$2" || echo none; }
+local_refs() { in_repo for-each-ref --format='%(refname) %(objectname)'; }
+
+for step in suspend destroy; do
+  case $step in suspend) command=$suspend_command ;; *) command=$destroy_command ;; esac
+
+  reset
+  create "$step fetch" || continue
+  # Local: main has its own commit and is checked out with unsaved changes;
+  # "ahead" has moved past the sandbox's copy.
+  in_repo branch checked
+  in_sandbox branch -q checked main
+  in_repo branch ahead
+  in_sandbox branch -q ahead main
+  in_repo branch ff
+  local_commit ahead local-ahead
+  local_commit other local-other
+  local_commit main local-main
+  in_repo checkout -q main
+  echo unsaved >>"$repo/file"
+  echo untracked >"$repo/untracked"
+  in_repo worktree add -q "$work/tmp-worktree-$step" checked
+  sandbox_commit ff sandbox-ff
+  sandbox_commit new/branch sandbox-new
+  sandbox_commit other sandbox-other
+  sandbox_commit checked sandbox-checked
+  sandbox_commit main sandbox-main
+  local_main=$(tip "$repo" main) local_other=$(tip "$repo" other) local_ahead=$(tip "$repo" ahead)
+  local_checked=$(tip "$repo" checked) status=$(in_repo status --porcelain)
+
+  # destroy removes the record, so later runs need it back.
+  cp "$state" "$work/record"
+  : >"$work/stub/methods"
+  run "$command" AGENT37_USER=changed || fail "$step fetch: failed: $(cat "$work/err")"
+  expect "$step: new branch" "$(tip "$repo" new/branch)" "$(tip "$checkout" new/branch)"
+  expect "$step: fast-forward" "$(tip "$repo" ff)" "$(tip "$checkout" ff)"
+  expect "$step: diverged kept" "$(tip "$repo" other)" "$local_other"
+  expect "$step: diverged saved" "$(tip "$repo" $prefix/other)" "$(tip "$checkout" other)"
+  expect "$step: checked out kept" "$(tip "$repo" main)" "$local_main"
+  expect "$step: checked out saved" "$(tip "$repo" $prefix/main)" "$(tip "$checkout" main)"
+  expect "$step: worktree branch kept" "$(tip "$repo" checked)" "$local_checked"
+  expect "$step: worktree branch saved" "$(tip "$repo" $prefix/checked)" "$(tip "$checkout" checked)"
+  expect "$step: local ahead kept" "$(tip "$repo" ahead)" "$local_ahead"
+  expect "$step: local ahead not copied" "$(tip "$repo" $prefix/ahead)" none
+  expect "$step: local status" "$(in_repo status --porcelain)" "$status"
+  expect "$step: local file" "$(cat "$repo/file")" "$(printf 'one\nunsaved')"
+  expect "$step: temporary refs" "$(in_repo for-each-ref refs/agent37-incoming)" ''
+  [ ! -e "$repo/.git/FETCH_HEAD" ] || fail "$step: wrote FETCH_HEAD"
+  grep -q "^ssh .*ProxyCommand=$work/bin/node $work/bin/agent37 tunnel ab12cd34ef.agent37.app .*BatchMode=yes.* node@ab12cd34ef.agent37.app git-upload-pack" "$work/calls" ||
+    fail "$step: unexpected fetch: $(grep '^ssh' "$work/calls")"
+  no_secrets "$step fetch"
+
+  # Again with nothing new, then after more sandbox commits.
+  refs=$(local_refs)
+  cp "$work/record" "$state"
+  run "$command" || fail "$step again: failed: $(cat "$work/err")"
+  expect "$step: unchanged work" "$(local_refs)" "$refs"
+  sandbox_commit main sandbox-main-2
+  cp "$work/record" "$state"
+  run "$command" || fail "$step more: failed: $(cat "$work/err")"
+  expect "$step: saved branch fast-forwards" "$(tip "$repo" $prefix/main)" "$(tip "$checkout" main)"
+  # Reset in the sandbox to a commit the saved branch already has.
+  latest=$(tip "$checkout" main) refs=$(local_refs)
+  in_sandbox reset -q --hard HEAD~1
+  cp "$work/record" "$state"
+  run "$command" || fail "$step reset: failed: $(cat "$work/err")"
+  expect "$step: nothing new after a reset" "$(local_refs)" "$refs"
+  in_sandbox reset -q --hard "$latest"
+  # Rewritten in the sandbox: the earlier saved commit stays.
+  first=$(tip "$repo" $prefix/main)
+  in_sandbox commit -q --amend -m rewritten
+  cp "$work/record" "$state"
+  run "$command" || fail "$step rewrite: failed: $(cat "$work/err")"
+  expect "$step: saved commit kept" "$(tip "$repo" $prefix/main)" "$first"
+  expect "$step: numbered branch" "$(tip "$repo" $prefix/main-2)" "$(tip "$checkout" main)"
+  refs=$(local_refs)
+  cp "$work/record" "$state"
+  run "$command" || fail "$step rewrite again: failed: $(cat "$work/err")"
+  expect "$step: numbered branch reused" "$(local_refs)" "$refs"
+
+  in_repo worktree remove --force "$work/tmp-worktree-$step"
+done
+
+# A fetch that fails is reported.
+for step in suspend destroy; do
+  case $step in suspend) command=$suspend_command ;; *) command=$destroy_command ;; esac
+  reset
+  create "$step without fetch" || continue
+  run "$command" STUB_SSH_DOWN=1 || fail "$step, SSH down: failed: $(cat "$work/err")"
+  grep -q 'could not fetch' "$work/err" || fail "$step, SSH down: no warning"
+done
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
